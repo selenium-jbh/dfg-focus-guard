@@ -1,6 +1,10 @@
-/* 真安装验证：用 CDP 的 Extensions.loadUnpacked 把扩展**真正装进**一个全新的临时 profile，
-   然后按用户流程走一遍：设站点开关 → 打开自测页 → 冻结/切标签 → 读分数。
+/* 真安装验证：把扩展真正装进一个全新的临时 profile，然后按用户流程走一遍：
+   设站点开关 → 打开自测页 → 刷新 → 点页面自己的全屏按钮 → 冻结/切标签 → 真实按键。
    全程不碰你正在用的 Chrome profile。
+
+   安装方式自动选择：
+     · Chrome 128+  → CDP `Extensions.loadUnpacked`（无需命令行参数）
+     · Chrome ≤127  → 退回 `--load-extension` 启动参数（该 CDP 域不存在）
    用法：node tools/install-test.js  [--ext=.]  [--keep=1] */
 'use strict';
 
@@ -105,37 +109,70 @@ async function openTab(cdp, url) {
   const profile = path.join(path.dirname(ROOT), '.chrome-install-profile-' + Date.now());
   fs.rmSync(profile, { recursive: true, force: true });
 
-  const args = [
-    '--user-data-dir=' + profile,
-    '--no-first-run', '--no-default-browser-check', '--disable-features=Translate',
-    '--remote-debugging-port=' + CDP_PORT, '--remote-allow-origins=*',
-    '--enable-unsafe-extension-debugging',
-    '--window-size=1280,900', '--window-position=-3200,-3200',
-    'about:blank'
-  ];
-
-  const child = spawn(CHROME, args, { stdio: 'ignore' });
   const out = { ext: EXT, profile, browser: null };
   let cdp = null;
+  let child = null;
+
+  function launch(extra) {
+    const args = [
+      '--user-data-dir=' + profile,
+      '--no-first-run', '--no-default-browser-check', '--disable-features=Translate',
+      '--remote-debugging-port=' + CDP_PORT, '--remote-allow-origins=*',
+      '--enable-unsafe-extension-debugging',
+      '--window-size=1280,900', '--window-position=-3200,-3200'
+    ].concat(extra || [], ['about:blank']);
+    return spawn(CHROME, args, { stdio: 'ignore' });
+  }
+
+  async function stop() {
+    try { if (cdp) cdp.ws.close(); } catch (e) {}
+    cdp = null;
+    try { if (child) child.kill(); } catch (e) {}
+    child = null;
+    await sleep(1500);
+  }
+
+  // Chrome 127 及更早版本没有 Extensions 域，用 chrome://extensions 读回扩展 ID
+  const LIST_ITEMS = `(() => {
+    const mgr = document.querySelector('extensions-manager');
+    if (!mgr || !mgr.shadowRoot) return [];
+    const list = mgr.shadowRoot.querySelector('extensions-item-list');
+    const items = list && list.shadowRoot ? Array.from(list.shadowRoot.querySelectorAll('extensions-item')) : [];
+    return items.map((i) => {
+      const n = i.shadowRoot && i.shadowRoot.querySelector('#name');
+      return { id: i.getAttribute('id'), name: n ? n.textContent.trim() : '' };
+    });
+  })()`;
 
   try {
-    const ver = await waitVersion(CDP_PORT, 25000);
+    /* 1. 优先走 CDP 原装（Chrome 128+），失败则退回 --load-extension 启动 */
+    child = launch();
+    let ver = await waitVersion(CDP_PORT, 25000);
     out.browser = ver.Browser;
     cdp = await connect(ver.webSocketDebuggerUrl);
 
-    /* 1. 真正安装（CDP Extensions.loadUnpacked） */
     try {
       const r = await cdp.send('Extensions.loadUnpacked', { path: EXT });
-      out.loaded = r;                      // { id }
+      out.loaded = r;
       out.extId = r && r.id;
+      out.installMethod = 'cdp:Extensions.loadUnpacked';
     } catch (e) {
       out.loadError = e.message;
     }
 
     if (!out.extId) {
-      out.ok = false;
-      out.error = '扩展没装上（Extensions.loadUnpacked 不可用）';
-      return;
+      await stop();
+      out.installMethod = 'cli:--load-extension';
+      child = launch(['--load-extension=' + EXT]);
+      ver = await waitVersion(CDP_PORT, 25000);
+      cdp = await connect(ver.webSocketDebuggerUrl);
+      const extTab = await openTab(cdp, 'chrome://extensions');
+      await sleep(2200);
+      const items = await evalJs(cdp, extTab.sessionId, LIST_ITEMS);
+      out.extensions = items;
+      const mine = (items || []).find((i) => String(i.name).indexOf('DFG') >= 0);
+      if (!mine) throw new Error('--load-extension 启动后仍没找到扩展');
+      out.extId = mine.id;
     }
 
     /* 2. 用扩展自己的页面写 storage，等价于用户在弹窗里点开关 */
@@ -233,7 +270,7 @@ async function openTab(cdp, url) {
     out.error = e.message;
   } finally {
     try { if (cdp) cdp.ws.close(); } catch (e) {}
-    try { child.kill(); } catch (e) {}
+    try { if (child) child.kill(); } catch (e) {}
     srv.close();
     console.log(JSON.stringify(out, null, 2));
     await sleep(400);

@@ -4,6 +4,15 @@
 
 - Node.js ≥ 18（只用于跑测试，扩展本身不需要构建）
 - Chrome / Edge ≥ 111（`content_scripts[].world: "MAIN"` 需要 111+）
+- 脚本输出是 UTF-8。**Windows PowerShell 5.1 / cmd 默认按 GBK 解码**，中文会显示成乱码（文件本身没问题）。先执行一次：
+
+  ```powershell
+  [Console]::OutputEncoding = [Text.Encoding]::UTF8
+  ```
+
+  或者直接用 PowerShell 7 / Windows Terminal。
+
+- `tools/install-test.js` 会自动选安装方式：Chrome 128+ 用 CDP `Extensions.loadUnpacked`，Chrome ≤127 回退到 `--load-extension` 启动参数。
 
 ## 目录职责
 
