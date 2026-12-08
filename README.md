@@ -105,7 +105,7 @@ chrome.exe --load-extension="C:\path\to\dfg-focus-guard"
 把这条命令写进 Chrome 快捷方式的“目标”里即可。注意：
 
 - 用这种方式启动时，如果 Chrome 已经在运行，参数不会生效，要先完全退出 Chrome
-- Chrome 137 起官方移除了 `--load-extension`，新版本请用方式 A
+- Chrome 137 起官方移除了 `--load-extension`，新版本请用方式 A（步骤见 [docs/install-without-flag.md](docs/install-without-flag.md)）
 
 ---
 
