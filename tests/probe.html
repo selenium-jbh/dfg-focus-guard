@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DFG 探针页</title>
+<style>body{font:14px/1.6 system-ui,sans-serif;margin:24px;background:#0b0f14;color:#d7e2ee}code{color:#9fd2ff}</style>
+</head>
+<body>
+<h1>DFG 探针页</h1>
+<p>这个页面用真实监考页最爱的 20 种手法检查“页面是否被改过”，结果写在 <code>window.__P</code> 里，由 tools/probe.js 读取。</p>
+<pre id="out"></pre>
+
+<script>
+(function () {
+  'use strict';
+  var P = window.__P = {};
+
+  function put(k, v) { P[k] = v; }
+  function safe(fn, dv) { try { return fn(); } catch (e) { return 'ERR:' + (e && e.message); } }
+
+  /* ---------- 1. 基础状态 ---------- */
+  put('hidden', safe(function () { return document.hidden; }));
+  put('vis', safe(function () { return document.visibilityState; }));
+  put('focus', safe(function () { return document.hasFocus(); }));
+
+  /* ---------- 2. 原生性检查（toString / name / length） ---------- */
+  var dHidden = safe(function () { return Object.getOwnPropertyDescriptor(Document.prototype, 'hidden'); });
+  put('hiddenGetterSrc', dHidden && dHidden.get ? String(dHidden.get) : 'none');
+  put('hiddenGetterName', dHidden && dHidden.get ? dHidden.get.name : 'none');
+  put('hiddenGetterLen', dHidden && dHidden.get ? dHidden.get.length : 'none');
+  put('hasFocusSrc', String(document.hasFocus));
+  put('hasFocusName', document.hasFocus.name);
+  put('hasFocusLen', document.hasFocus.length);
+  put('addSrc', String(EventTarget.prototype.addEventListener));
+  put('addName', EventTarget.prototype.addEventListener.name);
+  put('addLen', EventTarget.prototype.addEventListener.length);
+  put('pdSrc', String(Event.prototype.preventDefault));
+
+  /* ---------- 3. 自身指纹（扩展留下的痕迹） ---------- */
+  put('dfgGlobals', safe(function () {
+    return Object.getOwnPropertyNames(window).filter(function (k) { return /dfg|hook/i.test(k); }).join(',');
+  }));
+  put('dataAttr', safe(function () { return document.documentElement.getAttribute('data-dfg'); }));
+  put('markerOld', safe(function () { return sessionStorage.getItem('__dfh'); }));
+  put('markerNew', safe(function () { return sessionStorage.getItem('__vs'); }));
+  put('markerIndexed', safe(function () { return String(sessionStorage['__vs']); }));
+  put('storageKeys', safe(function () {
+    var out = [];
+    for (var i = 0; i < sessionStorage.length; i++) { out.push(sessionStorage.key(i)); }
+    return out.join(',');
+  }));
+  put('storageIndex', safe(function () { return String(sessionStorage['__dv']); }));
+  put('hookApi', safe(function () { return typeof window.__DFG_HOOK__; }));
+  put('hookApiType', safe(function () { return window.__DFG_HOOK__ && window.__DFG_HOOK__.version; }));
+
+  /* ---------- 4. “注册后自派发”探针：页面能不能识破拦截 ---------- */
+  var hits = { vis: 0, visProp: 0, blur: 0, docMouseOut: 0, keyCap: 0, fs: 0, fsProp: 0 };
+  document.addEventListener('visibilitychange', function () { hits.vis++; });
+  document.onvisibilitychange = function () { hits.visProp++; };
+  window.addEventListener('blur', function () { hits.blur++; });
+  document.addEventListener('mouseout', function () { hits.docMouseOut++; });
+  document.addEventListener('keydown', function () { hits.keyCap++; put('keyCapNow', hits.keyCap); }, true);
+  document.addEventListener('fullscreenchange', function (e) {
+    hits.fs++;
+    put('fsTrusted', e.isTrusted);
+    put('fsElement', safe(function () { return !!document.fullscreenElement; }));
+  });
+  document.onfullscreenchange = function () { hits.fsProp++; };
+
+  document.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new Event('blur'));
+  document.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F12', bubbles: true, cancelable: true }));
+
+  put('probeVis', hits.vis);
+  put('probeVisProp', hits.visProp);
+  put('probeBlur', hits.blur);
+  put('probeMouseOut', hits.docMouseOut);
+  put('probeKeyCap', hits.keyCap);
+
+  /* ---------- 5. 假全屏一致性 ---------- */
+  put('fsBefore', safe(function () { return String(document.fullscreenElement); }));
+  var p = safe(function () { return document.documentElement.requestFullscreen(); });
+  if (p && p.catch) { p.catch(function () {}); }
+
+  /* ---------- 6. 配置通道是否可被窃听 ---------- */
+  put('cfgLeakOld', safe(function () {
+    var seen = null;
+    document.addEventListener('dfg:config', function (e) { seen = e && e.detail; });
+    return seen === null ? 'listener-ok' : 'leak';
+  }));
+
+  /* ---------- 7. 控制台特征 ---------- */
+  put('deltaW', safe(function () { return window.outerWidth - window.innerWidth; }));
+  put('deltaH', safe(function () { return window.outerHeight - window.innerHeight; }));
+  put('screenW', safe(function () { return screen.width + 'x' + screen.height; }));
+  put('inner', safe(function () { return window.innerWidth + 'x' + window.innerHeight; }));
+
+  /* ---------- 8. 定时器节流（后台标签页会被节流到 1s/60s） ---------- */
+  P.timer = { gaps: [], max: 0 };
+  var last = performance.now();
+  var tick = 0;
+  var iv = setInterval(function () {
+    var now = performance.now();
+    var gap = now - last;
+    last = now;
+    P.timer.gaps.push(Math.round(gap));
+    if (gap > P.timer.max) { P.timer.max = Math.round(gap); }
+    if (++tick > 400) { clearInterval(iv); }
+  }, 50);
+
+  function render() {
+    document.getElementById('out').textContent = JSON.stringify(window.__P, null, 2);
+  }
+  setInterval(render, 500);
+  render();
+
+  /* 切回前台后再取一次（由 probe.js 调用） */
+  window.__DFG_AFTER__ = function () {
+    P.hiddenAfter = safe(function () { return document.hidden; });
+    P.visAfter = safe(function () { return document.visibilityState; });
+    P.focusAfter = safe(function () { return document.hasFocus(); });
+    P.visHits = hits.vis;
+    P.blurHits = hits.blur;
+    P.keyCapHits = hits.keyCap;
+    P.mouseOutHits = hits.docMouseOut;
+    P.fsHits = hits.fs;
+    P.fsPropHits = hits.fsProp;
+    P.fsElementAfter = safe(function () { return !!document.fullscreenElement; });
+    P.fsMatches = safe(function () { return !!document.documentElement.matches(':fullscreen'); });
+    P.innerAfter = safe(function () { return window.innerWidth + 'x' + window.innerHeight; });
+    P.timerAfter = { max: P.timer.max, n: P.timer.gaps.length };
+    render();
+    return P;
+  };
+})();
+</script>
+</body>
+</html>

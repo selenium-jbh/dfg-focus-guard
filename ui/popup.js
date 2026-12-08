@@ -2,51 +2,65 @@
 (function () {
   'use strict';
 
+  // 顺序/键名必须与 src/hook.js 的 KEYS 一致（tools/config-sync.js 校验）
   var MODULES = [
-    { key: 'visibility',   name: '可见性', desc: 'hidden / visibilityState / hasFocus 恒为“可见”' },
-    { key: 'focusEvents',  name: '窗口焦点', desc: '拦截窗口级 blur / focus（切窗口不报警）' },
-    { key: 'fullscreen',   name: '全屏状态', desc: 'fullscreenElement 恒非空，exitFullscreen 无效' },
+    { key: 'visibility',    name: '可见性', desc: 'hidden / visibilityState / hasFocus 恒为“可见”' },
+    { key: 'focusEvents',   name: '窗口焦点', desc: '拦截窗口级 blur / focus（切窗口不报警）' },
+    { key: 'fullscreen',    name: '全屏状态', desc: 'fullscreenElement 恒非空，exitFullscreen 无效' },
     { key: 'fakeFullscreen', name: '假全屏', desc: '页面请求全屏时只做“标记”，真的不占满屏幕' },
-    { key: 'mouse',        name: '鼠标离开', desc: '拦截文档级 mouseleave / mouseout' },
-    { key: 'devtools',     name: '控制台检测', desc: '尺寸差值归零 + console 陷阱失效' },
-    { key: 'leaveGuard',   name: '离开拦截', desc: '拦截 beforeunload / unload / pagehide' },
-    { key: 'clipboard',    name: '右键与复制', desc: '解除页面对右键、复制、选中的禁用' },
-    { key: 'shortcut',     name: 'F12 快捷键', desc: '解除 F12 / Ctrl+Shift+I 等按键封锁' },
-    { key: 'hotkeys',      name: '按键监听拦截', desc: '拦掉页面在 document 捕获阶段监听 F5/F11/F12/Ctrl+R' },
-    { key: 'blockEscape',  name: '吞掉 Escape', desc: '可选：页面拿不到 Escape 的默认阻止效果' },
-    { key: 'workerTimers', name: '后台计时保活', desc: '可选：用 Worker 计时，后台标签页不被节流' },
-    { key: 'rafGuard',     name: '后台动画保活', desc: '可选：切到后台时 rAF 继续跑，防“画面卡顿”判定' },
-    { key: 'hud',          name: '状态灯', desc: '可选：页面右下角显示一个小标记' }
+    { key: 'mouse',         name: '鼠标离开', desc: '只在指针真的离开文档时拦截文档级离开事件' },
+    { key: 'devtools',      name: '控制台检测', desc: '尺寸差值归零 + console 陷阱失效' },
+    { key: 'leaveGuard',    name: '离开拦截', desc: '拦截 beforeunload / unload / pagehide' },
+    { key: 'clipboard',     name: '右键与复制', desc: '解除页面对右键、复制、选中的禁用' },
+    { key: 'shortcut',      name: 'F12 快捷键', desc: '解除 F12 / Ctrl+Shift+I 等按键封锁' },
+    { key: 'hotkeys',       name: '按键监听拦截', desc: '拦掉页面在 document 捕获阶段监听 F5/F11/F12/Ctrl+R' },
+    { key: 'blockEscape',   name: '吞掉 Escape', desc: '可选：页面拿不到 Escape 的默认阻止效果' },
+    { key: 'workerTimers',  name: '后台计时保活', desc: '用 Worker 计时，后台标签页不被节流（默认开）' },
+    { key: 'rafGuard',      name: '后台动画保活', desc: '切到后台时 rAF 继续跑，防“画面卡顿”判定' },
+    { key: 'hud',           name: '状态灯', desc: '页面右下角显示一个小标记' },
+    { key: 'pointerLock',   name: '指针锁定', desc: 'pointerLockElement 恒非空，锁定不会因切窗口丢失' },
+    { key: 'exposeApi',     name: '调试接口', desc: '暴露 window.__DFG_HOOK__（默认关，开了更容易被检测到）' }
   ];
 
   var DEFAULT_CFG = {};
-  MODULES.forEach(function (m) { DEFAULT_CFG[m.key] = (m.key !== 'blockEscape' && m.key !== 'workerTimers' && m.key !== 'hud'); });
+  var DEFAULT_OFF = { blockEscape: 1, hud: 1, exposeApi: 1 };
+  MODULES.forEach(function (m) { DEFAULT_CFG[m.key] = !DEFAULT_OFF[m.key]; });
 
   var DEFAULT_SITES = {};
 
-  var store = { global: true, sites: {}, cfg: {} };
+  var store = { global: true, sites: {}, cfg: {}, fileAuto: true };
   var currentHost = '';
   var currentTabId = null;
 
   function $(id) { return document.getElementById(id); }
 
   function hostOf(url) {
-    try { return String(new URL(url).host || '').toLowerCase(); } catch (e) { return ''; }
+    try {
+      var u = new URL(url);
+      // 只有 http/https/file 页面才有“本站”概念；扩展页/设置页没有
+      if (u.protocol !== 'http:' && u.protocol !== 'https:' && u.protocol !== 'file:') { return ''; }
+      return String(u.host || '').toLowerCase();
+    } catch (e) { return ''; }
   }
 
   function normalize(s) {
-    var out = {
+    return {
       global: s.global !== false,
       sites: Object.assign({}, DEFAULT_SITES, s.sites || {}),
-      cfg: Object.assign({}, DEFAULT_CFG, s.cfg || {})
+      cfg: Object.assign({}, DEFAULT_CFG, s.cfg || {}),
+      fileAuto: s.fileAuto !== false
     };
-    return out;
   }
 
   function save(patch) {
     var next = Object.assign({}, store, patch);
     store = normalize(next);
-    chrome.storage.local.set({ global: store.global, sites: store.sites, cfg: store.cfg }, function () {
+    chrome.storage.local.set({
+      global: store.global,
+      sites: store.sites,
+      cfg: store.cfg,
+      fileAuto: store.fileAuto
+    }, function () {
       notifyTab();
       render();
     });
@@ -56,24 +70,52 @@
     if (currentTabId === null) { return; }
     try {
       chrome.tabs.sendMessage(currentTabId, { type: 'dfg:refresh' }, function () {
-        // 页面还没注入 agent（例如刚打开的新标签）时忽略错误
         void chrome.runtime.lastError;
       });
     } catch (e) {}
   }
 
-  function render() {
-    $('global').checked = !!store.global;
-
-    var siteOn = Object.prototype.hasOwnProperty.call(store.sites, currentHost)
+  function siteOn() {
+    if (!currentHost) { return false; }
+    return Object.prototype.hasOwnProperty.call(store.sites, currentHost)
       ? !!store.sites[currentHost]
       : !!DEFAULT_SITES[currentHost];
-    $('site').checked = !!store.global && siteOn;
+  }
 
-    var armed = !!store.global && siteOn;
+  function render() {
+    $('global').checked = !!store.global;
+    $('file-auto').checked = !!store.fileAuto;
+
+    var on = siteOn();
+    var armed = !!store.global && on;
+    $('site').checked = on;
     $('dot').className = 'dot' + (armed ? ' on' : '');
-    $('site-state').textContent = !store.global ? '总开关已关闭' : (siteOn ? '本站已启用' : '本站未启用');
+    $('site-state').textContent = !store.global ? '总开关已关闭' : (on ? '本站已启用' : '本站未启用');
     $('host').textContent = currentHost || '当前页面不支持（chrome:// 等）';
+
+    MODULES.forEach(function (m) {
+      var el = $('m-' + m.key);
+      if (el) { el.checked = !!store.cfg[m.key]; }
+    });
+  }
+
+  function probeTab() {
+    var el = $('tab-state');
+    if (currentTabId === null) { el.textContent = '—'; return; }
+    el.textContent = '读取中…';
+    try {
+      chrome.tabs.sendMessage(currentTabId, { type: 'dfg:status' }, function (res) {
+        if (chrome.runtime.lastError || !res) {
+          el.textContent = '未注入（刷新一次页面）';
+          el.className = 'muted warn';
+          return;
+        }
+        el.textContent = res.armed ? '当前标签已被接管' : '当前标签未接管';
+        el.className = 'muted' + (res.armed ? ' ok' : '');
+      });
+    } catch (e) {
+      el.textContent = '—';
+    }
   }
 
   function buildGrid() {
@@ -96,6 +138,7 @@
       sw.className = 'sw small';
       var input = document.createElement('input');
       input.type = 'checkbox';
+      input.id = 'm-' + m.key;
       input.checked = !!store.cfg[m.key];
       input.addEventListener('change', function () {
         var cfg = Object.assign({}, store.cfg);
@@ -123,9 +166,14 @@
 
         buildGrid();
         render();
+        probeTab();
 
         $('global').addEventListener('change', function () {
           save({ global: $('global').checked });
+        });
+
+        $('file-auto').addEventListener('change', function () {
+          save({ fileAuto: $('file-auto').checked });
         });
 
         $('site').addEventListener('change', function () {

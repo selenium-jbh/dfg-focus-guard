@@ -1,9 +1,24 @@
 /* =========================================================================
- * DFG Agent  ·  ISOLATED world  ·  document_start
- * 读扩展存储，判断当前站点是否启用，把配置下发给 MAIN world 的 hook.js。
+ * DFG Agent · ISOLATED world · document_start
+ *
+ * 职责：读扩展存储 → 算出“本站是否启用 + 各模块开关” → 用两种方式交给 MAIN world 的 hook：
+ *   1. 同步通道：写进本页 sessionStorage 的一个存储项（hook 在 document_start 同步读取），
+ *      这样从第二次加载起是零时差武装，页面第一个字节执行时就已接管；
+ *   2. 异步通道：CustomEvent 推送（配置改动、首次加载时用）。
+ *
+ * 事件名不再是固定字符串：首次加载用静态名，之后用每次安装随机生成的 token，
+ * 页面即使读了源码也猜不到稳态通道名（降低“监听扩展事件”的探测面）。
  * ========================================================================= */
 (function () {
   'use strict';
+
+  // 顺序必须与 src/hook.js 的 KEYS 完全一致（tools/config-sync.js 校验）
+  var KEYS = [
+    'visibility', 'focusEvents', 'fullscreen', 'fakeFullscreen',
+    'mouse', 'devtools', 'leaveGuard', 'clipboard',
+    'shortcut', 'hotkeys', 'blockEscape', 'workerTimers',
+    'rafGuard', 'hud', 'pointerLock', 'exposeApi'
+  ];
 
   var DEFAULT_CFG = {
     visibility: true,
@@ -17,15 +32,18 @@
     shortcut: true,
     hotkeys: true,
     blockEscape: false,
-    workerTimers: false,
+    workerTimers: true,
     rafGuard: true,
-    hud: false
+    hud: false,
+    pointerLock: true,
+    exposeApi: false
   };
 
-  // 默认不启用任何站点：在弹窗里对目标站点点开开关即可，选择会存进 chrome.storage。
-  // 想改默认值，就在这里加一条，例如： { 'example.com': true }
+  // 默认不启用任何站点
   var DEFAULT_SITES = {};
 
+  var MARKER_RE = /^[01][01]{16}\|[0-9a-f]{8,16}$/;
+  var LEGACY_KEYS = ['__dfh', '__vs'];
   var lastSent = '';
 
   function hostKey() {
@@ -33,8 +51,7 @@
   }
 
   function mergeCfg(stored) {
-    var out = {};
-    var k;
+    var out = {}, k;
     for (k in DEFAULT_CFG) { out[k] = DEFAULT_CFG[k]; }
     if (stored && typeof stored === 'object') {
       for (k in DEFAULT_CFG) {
@@ -44,16 +61,84 @@
     return out;
   }
 
-  function dispatch(armed, cfg) {
-    var key = JSON.stringify([armed, cfg]);
-    if (key === lastSent) { return; }
-    lastSent = key;
+  function bits(cfg) {
+    var s = '';
+    for (var i = 0; i < KEYS.length; i++) { s += cfg[KEYS[i]] ? '1' : '0'; }
+    return s;
+  }
+
+  function randomToken() {
+    var s = '';
     try {
-      document.dispatchEvent(new CustomEvent('dfg:config', { detail: { armed: armed, cfg: cfg } }));
+      var buf = new Uint8Array(6);
+      crypto.getRandomValues(buf);
+      for (var i = 0; i < buf.length; i++) { s += ('0' + buf[i].toString(16)).slice(-2); }
+    } catch (e) {
+      for (var j = 0; j < 12; j++) { s += '0123456789abcdef'.charAt(Math.floor(Math.random() * 16)); }
+    }
+    return s;
+  }
+
+  function tokenFrom(store) {
+    var t = store && store.token;
+    if (typeof t === 'string' && /^[0-9a-f]{8,16}$/.test(t)) { return t; }
+    t = randomToken();
+    try { chrome.storage.local.set({ token: t }); } catch (e) {}
+    return t;
+  }
+
+  // 存储项名字每次安装随机，页面无法用固定 key 名去扫描
+  function keyFrom(store) {
+    var k = store && store.mkey;
+    if (typeof k === 'string' && /^k[0-9a-f]{8}$/.test(k)) { return k; }
+    k = 'k' + randomToken().slice(0, 8);
+    try { chrome.storage.local.set({ mkey: k }); } catch (e) {}
+    return k;
+  }
+
+  function readMarker(key) {
+    try { return key ? sessionStorage.getItem(key) : null; } catch (e) { return null; }
+  }
+
+  function writeMarker(key, v) {
+    try { sessionStorage.setItem(key, v); } catch (e) {}
+  }
+
+  // 清掉历史版本 / 旧名字留下的标记，避免 hook 扫到一条过期的“开”
+  function cleanupMarkers(key) {
+    try {
+      var doomed = [];
+      for (var i = 0; i < sessionStorage.length; i++) {
+        var k = sessionStorage.key(i);
+        if (!k || k === key) { continue; }
+        if (LEGACY_KEYS.indexOf(k) >= 0 || MARKER_RE.test(String(sessionStorage.getItem(k) || ''))) {
+          doomed.push(k);
+        }
+      }
+      for (var j = 0; j < doomed.length; j++) { sessionStorage.removeItem(doomed[j]); }
     } catch (e) {}
+  }
+
+  function findMarkerKey() {
     try {
-      var el = document.documentElement;
-      if (el) { el.setAttribute('data-dfg', armed ? 'on' : 'off'); }
+      for (var i = 0; i < sessionStorage.length; i++) {
+        var k = sessionStorage.key(i);
+        if (k && MARKER_RE.test(String(sessionStorage.getItem(k) || ''))) { return k; }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function dispatchPacked(packed, token, known) {
+    try {
+      var ev = new CustomEvent(known && token ? ('dv:' + token + ':s') : 'dv:s', {
+        detail: { s: packed }
+      });
+      document.dispatchEvent(ev);
+      // 首次加载：hook 还不知道 token，两个通道都发一次
+      if (!known && token) {
+        document.dispatchEvent(new CustomEvent('dv:' + token + ':s', { detail: { s: packed } }));
+      }
     } catch (e) {}
   }
 
@@ -70,11 +155,28 @@
     try { isFile = location.protocol === 'file:'; } catch (e) {}
 
     var armed = !!global && (enabledSite || (isFile && store.fileAuto !== false));
-    dispatch(armed, mergeCfg(store.cfg));
+    var cfg = mergeCfg(store.cfg);
+    var token = tokenFrom(store);
+    var mkey = keyFrom(store);
+    var prev = readMarker(mkey);
+    var known = typeof prev === 'string' && prev.split('|')[1] === token;
 
-    // 把判断写进本页的 sessionStorage：下次刷新时 hook.js 能在 document_start
-    // 同步读到它，从而在页面任何脚本之前就完成武装（消除几毫秒的竞争窗口）。
-    try { sessionStorage.setItem('__dfh', armed ? 'on' : 'off'); } catch (e) {}
+    var packed = (armed ? '1' : '0') + bits(cfg) + '|' + token;
+
+    cleanupMarkers(mkey);
+    // 未启用且本来就没有痕迹时，什么都不写（不给页面留任何标记）
+    if (armed) {
+      writeMarker(mkey, packed);
+    } else if (prev !== null) {
+      writeMarker(mkey, packed);
+    }
+
+    var key = packed;
+    if (key === lastSent) { return; }
+    lastSent = key;
+
+    // 已启用：写入同步标记（下次加载零时差）；未启用：把旧标记改成“关”
+    dispatchPacked(packed, token, known);
   }
 
   function load() {
@@ -98,18 +200,39 @@
 
   try {
     chrome.runtime.onMessage.addListener(function (msg, sender, reply) {
-      if (!msg || msg.type !== 'dfg:refresh') { return; }
-      lastSent = '';
-      load();
-      try { reply({ ok: true, host: hostKey() }); } catch (e) {}
+      if (!msg) { return; }
+      if (msg.type === 'dfg:refresh') {
+        lastSent = '';
+        load();
+        try { reply({ ok: true, host: hostKey() }); } catch (e) {}
+        return;
+      }
+      if (msg.type === 'dfg:status') {
+        var mk = findMarkerKey();
+        var prev = readMarker(mk);
+        try {
+          reply({
+            ok: true,
+            host: hostKey(),
+            armed: !!(prev && prev.charAt(0) === '1'),
+            marker: prev ? prev.length : 0
+          });
+        } catch (e) {}
+      }
     });
   } catch (e) {}
 
-  // 页面脚本即使把 DOM 拆了也不会影响上面的监听；SPA 路由变化时补一次
+  // SPA 路由变化时补一次；hook 在 document_start ping 时也补一次
   try {
     window.addEventListener('popstate', load);
     window.addEventListener('hashchange', load);
-    // hook 在 document_start 会 ping 一次：如果它比 agent 晚就绪，这里补发配置
-    document.addEventListener('dfg:ping', function () { lastSent = ''; load(); }, true);
+    document.addEventListener('dv:ping', function () { lastSent = ''; load(); }, true);
+    try {
+      var t = readMarker(findMarkerKey());
+      var tok = t && t.split('|')[1];
+      if (tok && /^[0-9a-f]{8,16}$/.test(tok)) {
+        document.addEventListener('dv:' + tok + ':p', function () { lastSent = ''; load(); }, true);
+      }
+    } catch (e) {}
   } catch (e) {}
 })();

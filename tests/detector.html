@@ -10,7 +10,7 @@
   * { box-sizing: border-box; }
   body { margin:0; padding:28px 20px 60px; background:var(--bg); color:var(--txt);
          font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif; }
-  .wrap { max-width:880px; margin:0 auto; }
+  .wrap { max-width:900px; margin:0 auto; }
   h1 { font-size:20px; margin:0 0 6px; letter-spacing:.3px; }
   .sub { color:var(--muted); font-size:13px; margin:0 0 20px; }
   .bar { display:flex; gap:10px; flex-wrap:wrap; margin:0 0 18px; }
@@ -26,7 +26,7 @@
   li .mark { font-weight:700; }
   li .name { font-size:13.5px; }
   li .val { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:var(--muted);
-            max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+            max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   li.ok .mark { color:var(--ok); }
   li.bad .mark { color:var(--bad); }
   li.bad { border-color:#3a2530; }
@@ -37,24 +37,22 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>DFG 检测自测页</h1>
-  <p class="sub">启用插件后打开本页：切到别的标签 / 别的窗口再回来，下面的计数应始终为 0，状态灯保持绿色。</p>
+  <h1>DFG 检测自测页 · v2</h1>
+  <p class="sub">启用插件后打开本页：应当 15/15。切到别的标签 / 别的窗口再回来，计数仍不变。</p>
 
   <div class="bar">
     <button id="btn-fs">① 请求全屏</button>
     <button id="btn-exit">② 主动退出全屏</button>
     <button id="btn-reset">③ 清零计数</button>
-    <button id="btn-escape">④ 测试 Escape 拦截</button>
+    <button id="btn-probe">④ 再跑一次自派发探针</button>
   </div>
 
   <div class="score"><b id="score">0/0</b><span class="sub" style="margin:0" id="verdict">等待检测…</span></div>
   <ul id="list"></ul>
 
   <div class="note">
-    本页与真实监考页使用同一套检测手法：<code>visibilitychange</code>、<code>window.blur</code>、
-    <code>document.hidden</code>、<code>hasFocus()</code>、<code>fullscreenElement</code>、
-    <code>outerWidth</code> 差值、<code>console</code> getter 陷阱、<code>contextmenu</code> preventDefault。
-    若全部通过，说明这一层绕过在目标站点上同样成立。
+    第 9 项是关键：页面自己 <code>dispatchEvent</code> 派发的合成事件必须照常送达监听器。
+    v1 那种“把注册直接丢掉”的做法会被这一项一眼识破 —— 只有真正过滤真实事件（<code>isTrusted</code>）才算过关。
   </div>
 </div>
 
@@ -63,40 +61,69 @@
   'use strict';
 
   var S = {
-    blur: 0, focus: 0, visEvent: 0, fsEvent: 0, mouseLeave: 0,
-    fsReq: 0, fsExit: 0, consoleLeak: 0, ctxBlocked: 0, escBlocked: 0,
-    beforeUnload: 0, fsLog: [], captureKey: 0
+    real: { vis: 0, blur: 0, focus: 0, mouseLeave: 0, unload: 0, fs: 0, keyCap: 0 },
+    probe: { vis: 0, blur: 0, mouseOut: 0, keyCap: 0, fsTrusted: false },
+    fsLog: [], fsReq: 0, fsExit: 0, consoleLeak: 0,
+    ctxChecked: false, ctxBlocked: 0, probeDone: false
   };
 
-  /* ---------- 页面侧监听：与真实监考页一样的写法 ---------- */
-  document.addEventListener('visibilitychange', function () { S.visEvent++; });
-  window.addEventListener('blur', function () { S.blur++; });
-  window.addEventListener('focus', function () { S.focus++; });
-  // 模拟真实页面：全屏变化时按 fullscreenElement 判断“进入”还是“退出”
-  document.addEventListener('fullscreenchange', function () {
-    S.fsEvent++;
+  /* ---------- 页面侧监听：与真实监考页一样的写法 ----------
+     只统计 isTrusted 的事件：本页下面的自派发探针不能算进“真实事件”里。 */
+  document.addEventListener('visibilitychange', function (e) { if (e.isTrusted) S.real.vis++; });
+  window.addEventListener('blur', function (e) { if (e.isTrusted) S.real.blur++; });
+  window.addEventListener('focus', function (e) { if (e.isTrusted) S.real.focus++; });
+  document.addEventListener('mouseleave', function (e) { if (e.isTrusted) S.real.mouseLeave++; });
+  document.documentElement.addEventListener('mouseleave', function (e) { if (e.isTrusted) S.real.mouseLeave++; });
+  window.addEventListener('beforeunload', function (e) { S.real.unload++; e.preventDefault(); return 'x'; });
+  document.addEventListener('fullscreenchange', function (e) {
+    if (!e.isTrusted) { S.probe.fsTrusted = true; }
+    S.real.fs++;
     S.fsLog.push(!!document.fullscreenElement);
   });
-  document.addEventListener('mouseleave', function () { S.mouseLeave++; });
-  window.addEventListener('beforeunload', function (e) { S.beforeUnload++; e.preventDefault(); return 'x'; });
+  document.onvisibilitychange = function (e) { if (e.isTrusted) S.real.vis += 100; };
+  window.onblur = function (e) { if (e.isTrusted) S.real.blur += 100; };
 
-  document.onvisibilitychange = function () { S.visEvent += 100; };  // 属性写法
-  window.onblur = function () { S.blur += 100; };
+  /* 模拟真实监考页：document 捕获阶段监听按键（F12 之类） */
+  document.addEventListener('keydown', function (e) { if (e.isTrusted) S.real.keyCap++; }, true);
 
-  // 模拟真实页面：document 捕获阶段监听按键（F12 之类）
-  document.addEventListener('keydown', function () { S.captureKey++; }, true);
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F12', bubbles: true, cancelable: true }));
-
-  // 右键被页面禁用（真实监考页常见写法）
+  /* 右键被页面禁用（真实监考页常见写法） */
   document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
-  // console getter 陷阱：控制台一展开就会触发
+  /* console getter 陷阱：控制台一展开就会触发 */
   var bait = document.createElement('img');
   Object.defineProperty(bait, 'id', {
     get: function () { S.consoleLeak++; return 'x'; }
   });
   console.log(bait);
 
+  /* ---------- 自派发探针：监听器必须还在（否则页面就知道被接管了） ---------- */
+  function runProbe() {
+    var before = { vis: 0, blur: 0, mouseOut: 0, keyCap: 0 };
+    var seen = { vis: 0, blur: 0, mouseOut: 0, keyCap: 0 };
+
+    function probeAdd(target, type, key) {
+      target.addEventListener(type, function () { seen[key]++; }, key === 'keyCap');
+    }
+    probeAdd(document, 'visibilitychange', 'vis');
+    probeAdd(window, 'blur', 'blur');
+    probeAdd(document, 'mouseout', 'mouseOut');
+    probeAdd(document, 'keydown', 'keyCap');
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('blur'));
+    document.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F12', bubbles: true, cancelable: true }));
+
+    S.probe.vis = seen.vis;
+    S.probe.blur = seen.blur;
+    S.probe.mouseOut = seen.mouseOut;
+    S.probe.keyCap = seen.keyCap;
+    S.probeDone = true;
+    void before;
+  }
+  runProbe();
+
+  /* ---------- 按钮 ---------- */
   document.getElementById('btn-fs').addEventListener('click', function () {
     S.fsReq++;
     try {
@@ -114,27 +141,26 @@
   });
 
   document.getElementById('btn-reset').addEventListener('click', function () {
-    S.blur = S.focus = S.visEvent = S.fsEvent = S.mouseLeave = 0;
-    S.fsReq = S.fsExit = S.consoleLeak = S.ctxBlocked = S.escBlocked = 0;
+    S.real.vis = S.real.blur = S.real.focus = S.real.mouseLeave = 0;
+    S.real.unload = S.real.fs = S.real.keyCap = 0;
+    S.fsLog = [];
+    S.consoleLeak = 0;
     render();
   });
 
-  document.getElementById('btn-escape').addEventListener('click', function () {
-    var e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    var stopped = false;
-    var h = function (ev) { ev.preventDefault(); };
-    document.addEventListener('keydown', h);
-    document.body.dispatchEvent(e);
-    document.removeEventListener('keydown', h);
-    S.escBlocked = e.defaultPrevented ? 0 : 1;   // 0 = 拦截成功
+  document.getElementById('btn-probe').addEventListener('click', function () {
+    runProbe();
+    render();
+  });
+
+  window.addEventListener('contextmenu', function (e) {
+    S.ctxChecked = true;
+    S.ctxBlocked = e.defaultPrevented ? 1 : 0;
     render();
   });
 
   /* ---------- 检查项 ---------- */
-  function farApart() {
-    return Math.abs((window.outerWidth || 0) - (window.innerWidth || 0)) > 140 ||
-           Math.abs((window.outerHeight || 0) - (window.innerHeight || 0)) > 160;
-  }
+  function fakeFs() { return !!document.fullscreenElement; }
 
   var CHECKS = [
     { name: 'document.hidden 恒为 false', ok: function () { return document.hidden === false; },
@@ -143,36 +169,39 @@
       val: function () { return String(document.visibilityState); } },
     { name: 'hasFocus() 恒为 true', ok: function () { return document.hasFocus() === true; },
       val: function () { return String(document.hasFocus()); } },
-    { name: '未派发 window blur', ok: function () { return S.blur === 0; },
-      val: function () { return 'blur ×' + S.blur; } },
-    { name: '未派发 visibilitychange', ok: function () { return S.visEvent === 0; },
-      val: function () { return 'change ×' + S.visEvent; } },
-    { name: '未派发 document mouseleave', ok: function () { return S.mouseLeave === 0; },
-      val: function () { return 'leave ×' + S.mouseLeave; } },
-    { name: 'fullscreenElement 非空（请求全屏后）', ok: function () { return S.fsReq === 0 ? true : !!document.fullscreenElement; },
+    { name: '未派发真实的 window blur', ok: function () { return S.real.blur === 0; },
+      val: function () { return 'blur ×' + S.real.blur; } },
+    { name: '未派发真实的 visibilitychange', ok: function () { return S.real.vis === 0; },
+      val: function () { return 'change ×' + S.real.vis; } },
+    { name: '未派发真实的 document mouseleave', ok: function () { return S.real.mouseLeave === 0; },
+      val: function () { return 'leave ×' + S.real.mouseLeave; } },
+    { name: 'fullscreenElement 非空（请求全屏后）',
+      ok: function () { return S.fsReq === 0 ? true : !!document.fullscreenElement; },
       val: function () { return S.fsReq === 0 ? '未请求，跳过' : (document.fullscreenElement ? 'Element' : 'null'); } },
-    { name: '全屏事件只会被读成“进入”，不会读成“退出”', ok: function () { return S.fsLog.every(Boolean); },
-      val: function () { return '事件 ×' + S.fsLog.length + (S.fsLog.length ? '，非空 ' + S.fsLog.filter(Boolean).length : ''); } },
-    { name: 'document 捕获阶段按键监听被拦（防 shortcut_blocked）', ok: function () { return S.captureKey === 0; },
-      val: function () { return '命中 ×' + S.captureKey; } },
-    { name: '窗口尺寸差值正常（无控制台迹象）', ok: function () { return !farApart(); },
-      val: function () { return 'Δw ' + (window.outerWidth - window.innerWidth) + ' / Δh ' + (window.outerHeight - window.innerHeight); } },
+    { name: '全屏事件只会被读成“进入”', ok: function () { return S.fsLog.every(Boolean); },
+      val: function () { return '事件 ×' + S.fsLog.length; } },
+    { name: '页面自派发的事件仍然送达（监听没被吃掉）',
+      ok: function () { return S.probe.vis === 1 && S.probe.blur === 1 && S.probe.mouseOut === 1 && S.probe.keyCap === 1; },
+      val: function () { return 'vis ' + S.probe.vis + ' / blur ' + S.probe.blur + ' / out ' + S.probe.mouseOut + ' / key ' + S.probe.keyCap; } },
+    { name: '窗口尺寸差值正常（无控制台迹象）',
+      ok: function () {
+        var dw = Math.abs(window.outerWidth - window.innerWidth);
+        var dh = Math.abs(window.outerHeight - window.innerHeight);
+        return fakeFs() ? (window.innerWidth === screen.width && window.innerHeight === screen.height) : (dw <= 20 && dh <= 160);
+      },
+      val: function () { return 'Δ ' + (window.outerWidth - window.innerWidth) + '/' + (window.outerHeight - window.innerHeight) + ' inner ' + window.innerWidth + 'x' + window.innerHeight; } },
+    { name: ':fullscreen 与 fullscreenElement 自洽',
+      ok: function () { return fakeFs() ? document.documentElement.matches(':fullscreen') === true : true; },
+      val: function () { return fakeFs() ? String(document.documentElement.matches(':fullscreen')) : '未请求，跳过'; } },
     { name: 'console getter 陷阱未触发', ok: function () { return S.consoleLeak === 0; },
       val: function () { return 'leak ×' + S.consoleLeak; } },
-    { name: '右键未被页面拦截（可读题复制）', ok: function () { return S.ctxChecked ? S.ctxBlocked === 0 : true; },
-      val: function () { return S.ctxChecked ? (S.ctxBlocked ? 'blocked' : 'allowed') : '点右键测试'; } },
-    { name: 'beforeunload 未派发', ok: function () { return S.beforeUnload === 0; },
-      val: function () { return 'unload ×' + S.beforeUnload; } }
+    { name: '右键未被页面拦截', ok: function () { return S.ctxChecked ? S.ctxBlocked === 0 : true; },
+      val: function () { return S.ctxChecked ? (S.ctxBlocked ? 'blocked' : 'allowed') : '点一次右键'; } },
+    { name: 'beforeunload 未派发', ok: function () { return S.real.unload === 0; },
+      val: function () { return 'unload ×' + S.real.unload; } },
+    { name: '没有暴露 window.__DFG_HOOK__', ok: function () { return typeof window.__DFG_HOOK__ === 'undefined'; },
+      val: function () { return typeof window.__DFG_HOOK__; } }
   ];
-
-  // 右键：window 冒泡阶段是事件路径的最后一站，此时才看得到页面是否阻止了默认行为
-  S.ctxChecked = false;
-  window.addEventListener('contextmenu', function (e) {
-    S.ctxChecked = true;
-    S.ctxBlocked = e.defaultPrevented ? 1 : 0;
-    render();
-  });
-  document.documentElement.addEventListener('mouseleave', function () { S.mouseLeave++; });
 
   function render() {
     var ul = document.getElementById('list');

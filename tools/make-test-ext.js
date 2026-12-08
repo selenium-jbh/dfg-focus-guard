@@ -1,21 +1,31 @@
 /* 开发用：复制一份扩展并把本地自测服务器加入白名单（只用于端到端验证）
-   用法：node dev/make-test-ext.js <源目录> <目标目录> [host:port] */
+   用法：node tools/make-test-ext.js <源目录> <目标目录> [host:port]
+   目标目录若落在源目录里，会自动改写到系统临时目录（否则 cpSync 会拒绝自嵌套复制） */
 'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
 
 const src = process.argv[2];
-const dst = process.argv[3];
+const dstArg = process.argv[3];
 const host = process.argv[4] || '127.0.0.1:8123';
 
-if (!src || !dst) {
+if (!src || !dstArg) {
   console.error('用法：node tools/make-test-ext.js <源目录> <目标目录> [host:port]');
   process.exit(2);
 }
 
+const srcAbs = path.resolve(src);
+let dst = path.resolve(dstArg);
+
+if (dst === srcAbs || dst.startsWith(srcAbs + path.sep)) {
+  // 放到源目录的**同级**目录（不用系统临时目录：非 ASCII 用户名路径下 cpSync 会 EIO）
+  dst = path.join(path.dirname(srcAbs), '.dfg-test-ext-' + Date.now());
+  console.log('目标目录在源目录内部，改用同级目录:', dst);
+}
+
 fs.rmSync(dst, { recursive: true, force: true });
-fs.cpSync(src, dst, { recursive: true });
+fs.cpSync(srcAbs, dst, { recursive: true });
 
 function patch(rel, from, to) {
   const fp = path.join(dst, rel);
@@ -30,12 +40,10 @@ function patch(rel, from, to) {
   console.log(rel, '已打补丁', 'BOM:', buf[0] === 0xef);
 }
 
-// agent 侧：把测试站点设为默认启用
+// agent 侧：把测试站点设为默认启用，并打开调试接口（e2e 要读 __DFG_HOOK__.state()）
 patch('src/agent.js', 'var DEFAULT_SITES = {};', `var DEFAULT_SITES = { '${host}': true };`);
-// hook 侧：测试副本默认武装（真实版本依赖 sessionStorage 里 agent 写下的判断）
-patch('src/hook.js', 'ARMED = hint === \'on\';', 'ARMED = hint !== \'off\';');
+patch('src/agent.js', 'exposeApi: false', 'exposeApi: true');
+// hook 侧：测试副本默认武装（真实版本依赖 agent 写入的 marker / 事件通道）
+patch('src/hook.js', 'var ARMED = false;', 'var ARMED = true;');
 
-// 自测页也复制一份到副本里，方便直接加载
-fs.mkdirSync(path.join(dst, 'tests'), { recursive: true });
-fs.copyFileSync(path.join(src, 'tests', 'detector.html'), path.join(dst, 'tests', 'detector.html'));
 console.log('完成:', dst);

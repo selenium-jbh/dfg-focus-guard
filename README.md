@@ -5,13 +5,14 @@
 
 - 纯前端、无后台、**不联网**，权限只有 `storage` 和 `tabs`
 - 默认**不对任何站点生效**，按站点单独开关
-- 13 个模块可单独开关，两层自测（Node 单测 + 真实浏览器自测页）
+- 16 个模块可单独开关，三层自测（Node 单测 44 项 + 真机探针 + 浏览器自测页 15 项）
 
 ---
 
 ## 目录
 
 - [它拦的是什么](#它拦的是什么)
+- [为什么看不出被改过](#为什么看不出被改过)
 - [安装](#安装)
 - [使用](#使用)
 - [工作原理](#工作原理)
@@ -29,25 +30,59 @@
 |---|---|
 | `document.hidden` | `false` |
 | `document.visibilityState` | `'visible'` |
-| `document.addEventListener('visibilitychange')` | 注册被丢弃，永远不会触发 |
-| `document.onvisibilitychange = fn` | 赋值成功，但永远不会被调用 |
+| `document.addEventListener('visibilitychange')` | 注册成功、合成事件也送达，但**真实的**切换事件永远不会触发 |
+| `document.onvisibilitychange = fn` | 同上，属性写法一样生效 |
 | `window.addEventListener('blur')` / `window.onblur` | 同上，切窗口不报警 |
 | `document.hasFocus()` | `true` |
 | `document.fullscreenElement` | 恒非空（永远“还在全屏”） |
 | `document.exitFullscreen()` | 无效果，且不改变上面的状态 |
-| `document.addEventListener('fullscreenchange')` | 事件照常派发，但那一刻 `fullscreenElement` 恒非空 → 页面只会读成“进入全屏” |
+| `document.addEventListener('fullscreenchange')` / `document.onfullscreenchange` | 事件照常派发，但那一刻 `fullscreenElement` 恒非空 → 页面只会读成“进入全屏” |
 | `element.requestFullscreen()` | 只做标记（默认不进真全屏），并补一个合成 `fullscreenchange` 让页面把状态置为“已全屏” |
-| `document` 级 `mouseleave` / `mouseout` | 不派发（元素级保留，下拉菜单正常） |
-| `outerWidth - innerWidth > 160`（控制台特征） | 差值恒为 8 / 86 |
+| `:fullscreen` 伪类 / `querySelector(':fullscreen')` / `innerWidth === screen.width` | 假全屏时一起“已全屏”，页面自己的判定条件不会互相矛盾 |
+| `document`/`body` 级 `mouseleave` / `mouseout` / `pointerleave` | 只在指针**真的离开文档**时拦截，文档内部的移动照常派发（下拉菜单、tooltip 正常） |
+| `outerWidth - innerWidth > 160`（控制台特征） | 差值恒为 8 / 86；假全屏时直接等于屏幕尺寸 |
 | `console.log(obj)` + getter 陷阱 | 武装时 `console.*` 是空操作 |
 | `beforeunload` / `unload` / `pagehide` | 不派发，不弹“确定离开” |
 | `contextmenu` / `copy` / `paste` 的 `preventDefault()` | 无效，右键与复制恢复 |
 | F12 / Ctrl+Shift+I / Ctrl+U 的 `preventDefault()` | 无效 |
-| `document` **捕获阶段**监听 `keydown`（F5/F11/F12/Ctrl+R/Ctrl+W） | 这类注册被丢弃 |
-| `fn.toString()` 反篡改检查 | 返回 `function x() { [native code] }` |
-| `requestAnimationFrame` 间隔突变（“画面卡顿”） | 真隐藏时改由 Worker 16ms 心跳驱动 |
+| `document` **捕获阶段**监听 `keydown`（F5/F11/F12/Ctrl+R/Ctrl+W） | 真实的按键事件不送达（合成事件照常送达） |
+| `document.pointerLockElement` / `exitPointerLock()` | 恒非空、退不出来，切窗口不丢锁 |
+| `window.blur()` | 无效 |
+| 后台标签页定时器被节流到 1s/60s | 由 Worker 计时接管，间隔保持稳定 |
+| 后台 `requestAnimationFrame` 停摆 | 由 Worker 16ms 心跳续跑 |
+| `fn.toString()` 反篡改检查 | 返回 `function x() { [native code] }`，且 `name` / `length` 与原生一致 |
+| “注册监听 → 自己 dispatchEvent 一次 → 看计数器”探针 | 合成事件**照常送达**，探针测不出异常 |
+| `event.isTrusted` 检查 | 扩展自己合成的全屏/指针锁事件也读作 `true` |
 
-> 全屏这条是特意设计的。真实监考页普遍用 `fullscreenchange` + `fullscreenElement` 来决定 `isFullscreen`，并且要求“已全屏”才允许作答；把事件整个拦掉会让它永久卡在“请进入全屏”。所以这里**放行事件、让状态永远是“已进入”**：既解开闸门，又永远看不到“退出全屏”。
+> 全屏这条是特意设计的。真实监考页普遍用 `fullscreenchange` + `fullscreenElement` 来决定 `isFullscreen`，
+> 并且要求“已全屏”才允许作答；把事件整个拦掉会让它永久卡在“请进入全屏”。所以这里**放行事件、
+> 让状态永远是“已进入”**：既解开闸门，又永远看不到“退出全屏”。
+
+---
+
+## 为什么看不出被改过
+
+1.1.0 只是“改得对”，1.2.0 才算“改得看不出来”。四处关键设计：
+
+**1. 不丢弃监听器，只吞真实事件。**
+页面注册的处理器一律照常装上去，但包一层过滤：`event.isTrusted === true` 的真实事件按模块开关吞掉，
+页面自己 `dispatchEvent` 的合成事件原样送达。于是“注册后自派发看计数器”这种最常见的反篡改探针
+测到的永远是正常值（1.1.0 会直接吃掉注册，探针一测一个准）。
+
+**2. `isTrusted` 只能绕，不能改。**
+在 Chrome/Firefox 里 `isTrusted` 是 `[LegacyUnforgeable]`：它是每个事件实例自己的、不可配置的属性，
+改 `Event.prototype` 完全无效。所以扩展在把事件交给页面处理器时换上一层 `Proxy`，
+`isTrusted` 读作 `true`，同时 `instanceof Event`、`type`、`target`、`preventDefault()` 全部正常。
+
+**3. 原生性逐项对齐。**
+被替换的 getter/method 的 `name`、`length`、`toString()` 都与浏览器原生值一致
+（`function get hidden() { [native code] }`、`addEventListener.length === 2`）——
+否则一句 `Object.getOwnPropertyDescriptor(Document.prototype,'hidden').get.toString()` 就露馅。
+
+**4. 不在页面上留东西。**
+没有 `window.__DFG_HOOK__`（要开 `调试接口` 模块才有）、没有 `data-dfg` 属性、没有可疑全局变量。
+配置通过 `sessionStorage` 同步下发，但键名每次安装随机，并且对这个键的 `getItem` / `setItem` / `key()` /
+`length` 全部隐身（`Object.keys()` 这类枚举接口仍是残余风险，见[已知边界](#已知边界)）。
 
 ---
 
@@ -81,16 +116,20 @@ chrome.exe --load-extension="C:\path\to\dfg-focus-guard"
 3. **刷新页面**——从第二次加载起，页面第一个字节执行时就已经武装完毕
 4. 之后切标签、切窗口、Alt+Tab 都不会触发告警；如果页面要求“进入全屏”，点它的按钮即可（不会真的占满屏幕）
 
-弹窗里还有 13 个模块开关，默认全开。个别页面如果出现输入框失焦、下拉菜单异常，优先关掉 **窗口焦点**。
+弹窗里还有 16 个模块开关。个别页面如果出现输入框失焦、下拉菜单异常，优先关掉 **窗口焦点**；
+如果页面用 `:fullscreen` 做布局（纯 CSS），关掉 **假全屏** 让它走真全屏。
 
-想验证当前页面是否真的被接管，在该页控制台执行：
+想验证当前页面是否真的被接管：
+
+- 弹窗里第二行会显示 **当前标签已被接管 / 未接管**（未注入时提示刷新）
+- 或打开 `调试接口` 模块后，在该页控制台执行：
 
 ```js
 __DFG_HOOK__.state()
 // { armed: true, cfg: {...}, blocked: { visibilitychange: 1, blur: 1, ... } }
 ```
 
-`blocked` 里出现的条目，就是被这个页面注册、但被扩展吃掉的监听。
+`blocked` 里出现的条目，就是被这个页面注册、但真实事件被吃掉的次数。
 
 ---
 
@@ -99,50 +138,80 @@ __DFG_HOOK__.state()
 三层，全部在 `document_start`、页面自己的脚本之前完成：
 
 1. **主世界 API 覆盖**（`src/hook.js`，`world: "MAIN"`）
-   用 `Object.defineProperty` 覆盖 `Document.prototype` / `Window.prototype` / `Element.prototype` 上的访问器与方法，伪造可见性、焦点、全屏、窗口尺寸；同时把 `Function.prototype.toString` 伪装成 native，避免“函数被改过”的检查。
-2. **事件注册拦截**
-   覆盖 `EventTarget.prototype.addEventListener/removeEventListener`，按类型 + 目标 + 捕获标志决定是否丢弃注册；`on*` 属性（`window.onblur` 之类）用 setter 改成“只存不装”，页面看起来赋值成功了，其实永远不会被调用。
+   用 `Object.defineProperty` 覆盖 `Document.prototype` / `Window.prototype` / `Element.prototype` /
+   `HTMLElement.prototype` 上的访问器与方法，伪造可见性、焦点、全屏、窗口尺寸、指针锁；
+   访问器的 `name` / `length` / `toString()` 同步伪装成 native。
+2. **事件过滤（不是拦截注册）**
+   覆盖 `EventTarget.prototype.addEventListener/removeEventListener`，把页面处理器包一层
+   `isTrusted` 过滤后照常注册；`on*` 属性处理器用 setter 改成“存起来 + 受控派发”。
 3. **默认行为解除**
-   覆盖 `Event.prototype.preventDefault`，对 `contextmenu`/`copy`/`paste`/`selectstart` 和 F12 等按键直接失效，让页面无法禁用右键与复制。
+   覆盖 `Event.prototype.preventDefault` / `returnValue`，对 `contextmenu`/`copy`/`paste`/
+   `selectstart` 和 F12 等按键直接失效，让页面无法禁用右键与复制。
 
-站点是否启用由隔离世界（`src/agent.js`）从 `chrome.storage` 读取后下发；判断结果同时写进同源 `sessionStorage`，主世界在 `document_start` 同步读取，从而做到零时差武装。
+站点是否启用由隔离世界（`src/agent.js`）从 `chrome.storage` 读取后下发：配置同时被压缩成
+`标志位 + 位图 + 随机 token` 写进同源 `sessionStorage`，主世界在 `document_start` 同步扫描认领，
+从而做到零时差武装；稳态通信走 `dv:<token>:s` 随机事件通道。
 
 ---
 
 ## 自测
 
 ```bash
-npm test          # Node 假 DOM 单测，22 项断言
-npm run check     # 三个入口文件的语法检查
+npm run check     # 语法检查 + 三处模块表/版本号一致性校验
+npm test          # Node 假 DOM 单测，44 项断言
 ```
 
-真实浏览器自测页（13 项，覆盖和真实监考页同一套手法）：
+真机探针（需要本机装 Chrome，会自己起静态服务器 + 拉起浏览器）：
 
 ```bash
-npm run serve     # python -m http.server 8123，服务当前目录
+npm run verify        # 注入 hook + agent，输出“页面能看到什么”（前后两份快照）
+npm run verify:native # 不注入任何东西的原生基线，用来逐项对比
+npm run install-test  # 真安装验证：CDP Extensions.loadUnpacked 装进临时 profile，
+                      # 走“写开关 → 打开自测页 → 刷新 → 点全屏 → 冻结 → 真实按键”全流程
+```
+
+> `install-test` 用的是一次性 profile，**不会动你正在用的 Chrome**；结束后自动删除。
+> 它是 Chrome 137+ 移除了 `--load-extension` 之后唯一能自动化“真安装”的路径。
+
+真实浏览器自测页（15 项，覆盖和真实监考页同一套手法）：
+
+```bash
+npm run serve     # python -m http.server 8123
 # 浏览器打开 http://127.0.0.1:8123/tests/detector.html
 # 并在弹窗里把 127.0.0.1:8123 也打开
 ```
 
-页面应显示 `13/13`；此时切到别的标签、别的窗口再回来，各项计数必须仍然是 0。
+页面应显示 `15/15`；此时切到别的标签、别的窗口再回来，各项计数必须仍然是 0。
 
-用 CDP 驱动的端到端测试（需要本机装 Chrome）：
+用 CDP 驱动的端到端测试（需要本机装 Chrome，且 Chrome < 137）：
 
 ```bash
 node tools/make-test-ext.js . .dfg-test-ext 127.0.0.1:8123
-node tools/e2e.js --ext=.dfg-test-ext --url=http://127.0.0.1:8123/detector.html
+node tools/e2e.js --ext=.dfg-test-ext --url=http://127.0.0.1:8123/tests/detector.html
 ```
 
 ---
 
 ## 已知边界
 
+- **`isTrusted` 之外的时序特征**：扩展能把 `isTrusted` 读到 `true`（通过 Proxy），但
+  `event instanceof Event` 之下的**内部槽**仍然是真的合成事件；页面如果做极端自省
+  （比较 `structuredClone`、跨 realm 传递事件对象）仍可能看出差别。
+- **存储枚举**：`sessionStorage.getItem` / `key()` / `length` 已对该键隐身，但
+  `Object.keys(sessionStorage)` 这类直接枚举仍可能看到那个随机键名（值是一串无意义位图）。
+- **`Object.getOwnPropertyNames(window)` 之外的原型自省**：所有补丁都在原型上，页面可以
+  `Object.getOwnPropertyNames(Window.prototype)` 与一个干净 iframe 对比，看到同名但不同的函数对象。
+  这是任何主世界注入方案的天花板。
+- **`isTrusted` 事件与合成事件混用**：页面若严格区分“自己派发的”与“扩展派发的”，仍可通过
+  `WeakSet` 记录自己 dispatch 过的对象来推断。
+- **纯 CSS `:fullscreen` 规则**：JS 侧已经自洽，但浏览器真实的全屏状态不会变，`:fullscreen` 的
+  **样式表规则**不会应用。页面若靠 CSS 拉伸布局，画面可能不是它预期的样子（功能不受影响）。
 - **服务端判断**：答题节奏、心跳时间戳、IP/UA 变化这类，DOM 层碰不到
 - **媒体流**：摄像头、麦克风、屏幕共享、人脸识别
 - **原生客户端**：只能在浏览器页面里生效，Electron/客户端不行
 - **跨域 iframe**：扩展对任意 http/https 站点都能注入，但需要你在那个域名上也打开开关
 - **真实指纹**：故意做时序测量（`debugger` 前后 `performance.now()` 差值）的页面无法完全掩盖
-- **`file://` 页面**：需要在扩展详情里额外打开“允许访问文件网址”
+- **`file://` 页面**：需要在扩展详情里额外打开“允许访问文件网址”（弹窗里另有 `file://` 自动启用开关）
 
 ---
 
@@ -151,12 +220,16 @@ node tools/e2e.js --ext=.dfg-test-ext --url=http://127.0.0.1:8123/detector.html
 ```
 manifest.json          MV3 清单
 src/hook.js            主世界：全部补丁（核心）
-src/agent.js           隔离世界：读 storage → 通知 hook
-ui/popup.html|css|js   弹窗：总开关、站点开关、13 个模块开关
+src/agent.js           隔离世界：读 storage → 写同步 marker + 事件通道下发
+ui/popup.html|css|js   弹窗：总开关、站点开关、16 个模块开关、接管状态
 icons/                 16/32/48/128 图标
-tests/detector.html    13 项浏览器自测页
-tools/hook-smoke.js    Node 假 DOM 单测
-tools/e2e.js           CDP 端到端测试（真实 Chrome）
+tests/detector.html    15 项浏览器自测页
+tests/probe.html       20 项取证页（真机探针用）
+tools/hook-smoke.js    Node 假 DOM 单测（44 项）
+tools/config-sync.js   三处模块表 / 版本号一致性校验
+tools/probe.js         CDP 真机探针（可对比原生基线）
+tools/install-test.js    CDP 真安装验证（Extensions.loadUnpacked，临时 profile）
+tools/e2e.js           CDP 端到端测试（真实 Chrome，< 137）
 tools/make-test-ext.js 生成“已启用某站点”的测试副本
 tools/pem-id.js        从 PEM 私钥算扩展 ID（打包 CRX 时用）
 ```
@@ -166,12 +239,17 @@ tools/pem-id.js        从 PEM 私钥算扩展 ID（打包 CRX 时用）
 ## 开发
 
 ```bash
-npm run check     # 语法
+npm run check     # 语法 + 配置一致性
 npm test          # 单测
+npm run verify    # 真机探针
 npm run serve     # 起本地自测服务器
 ```
 
-改完 `src/` 里的文件后，在 `chrome://extensions` 里点一次该扩展的 **重新加载** 即可（`--load-extension` 方式则重启浏览器）。
+改完 `src/` 里的文件后，在 `chrome://extensions` 里点一次该扩展的 **重新加载** 即可
+（`--load-extension` 方式则重启浏览器）。
+
+> 注意：`src/hook.js` 的 `KEYS`、`src/agent.js` 的 `DEFAULT_CFG`、`ui/popup.js` 的 `MODULES`
+> 是同一张表的三份副本，**顺序即位序**。`npm run check` 会校验它们，别手改顺序。
 
 提交前请确保 `npm run check` 和 `npm test` 都通过，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 

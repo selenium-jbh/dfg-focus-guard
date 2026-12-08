@@ -12,21 +12,21 @@
 | `src/hook.js` | 主世界补丁层。**页面脚本执行之前**跑，所有伪造与拦截都在这里 |
 | `src/agent.js` | 隔离世界。读 `chrome.storage`，判断本站是否启用，下发给 hook |
 | `ui/popup.*` | 弹窗 UI 与存储读写 |
-| `tests/detector.html` | 浏览器自测页，13 项检查和真实监考页同一套手法 |
+| `tests/detector.html` | 浏览器自测页，15 项检查和真实监考页同一套手法 |
 | `tools/*` | 测试与打包辅助脚本，不进扩展产物 |
 
 ## 代码约定
 
-- `src/hook.js` 跑在页面主世界，故意保持 **ES5 风格**（`var`、`function`），不要引入 `let/const`、箭头函数、可选链——它面对的是未知页面，越少依赖越安全
+- `src/hook.js` 跑在页面主世界，主体保持 **ES5 风格**（`var`、`function`，`Proxy` 这类非它不可的特性除外），不要引入 `let/const`、箭头函数、可选链——它面对的是未知页面，越少依赖越安全
 - 每个补丁单独 `try/catch` 包裹：单个 API 覆盖失败不能让整个脚本挂掉，否则页面会退化成“完全没保护”
-- 覆盖访问器/方法后统一用 `mask()` 登记，`Function.prototype.toString` 会为它们返回 `[native code]`
+- 覆盖访问器/方法后统一用 `mimic()` 登记，`Function.prototype.toString` 会为它们返回 `[native code]`
 - 只在确有必要时增加“拦截某类事件”：拦截越多，越可能打坏目标页面的正常 UI。新增拦截请同步补一条 `tests/detector.html` 的自测项
 
 ## 提交前
 
 ```bash
-npm run check   # 语法
-npm test        # 22 项断言
+npm run check   # 语法 + 三处模块表/版本一致性
+npm test        # 44 项断言
 ```
 
 涉及事件拦截或全屏逻辑的改动，再跑一遍浏览器自测页：
@@ -34,7 +34,7 @@ npm test        # 22 项断言
 ```bash
 npm run serve
 # 打开 http://127.0.0.1:8123/tests/detector.html，并在弹窗里启用 127.0.0.1:8123
-# 必须是 13/13，且切标签、切窗口后计数保持 0
+# 必须是 15/15，且切标签、切窗口后计数保持 0
 ```
 
 ## 提 PR

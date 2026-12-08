@@ -1,5 +1,64 @@
 # 更新日志
 
+## 1.2.0
+
+这一版的主题是**“让页面看不出自己被接管”**。1.1.0 的功能是对的，但痕迹太多：只要页面按常规写法
+做几次自检，就能确定自己处在一个被改过的环境里。
+
+### 关键缺陷修复（功能）
+
+- **`document.onfullscreenchange` 属性写法完全收不到事件**：1.1.0 把 `on*` 处理器一律改成“只存不装”，
+  于是一年内最常见的写法（`document.onfullscreenchange = fn`）拿不到合成事件，页面永远卡在
+  “请进入全屏”。现在属性处理器与 `addEventListener` 走同一套过滤逻辑。
+- **`document.body.onmouseout` / `documentElement.onmouseleave` 不在接管范围内**，页面用元素级
+  `on*` 就能拿到真实的“鼠标离开”。现在这四个鼠标属性通过 `HTMLElement.prototype` 接管，元素在
+  `document_start` 还不存在也没关系。
+- **`requestPointerLock()` 返回值类型**：假锁定时返回 `Promise`，与 Chrome 111+ 一致，不再让
+  `.then()` 抛 TypeError。
+- **未启用站点的原生语义**：`window.onbeforeunload` 一类属性在“扩展已装但本站没开”时会把赋值
+  原样交还浏览器，离开确认弹窗不会消失。
+- **`window.blur()`** 在武装时不再真的抢走焦点。
+
+### 可探测性加固
+
+- **不再丢弃监听器，改为“只有真实事件被吞”**：页面 `dispatchEvent` 的合成事件全部照常送达。
+  “注册监听 → 自己派发一次 → 看计数器”这种探针再也测不出异常（这正是 1.1.0 最大的破绽）。
+- **合成事件的 `isTrusted` 能读到 `true`**：Chrome/Firefox 里 `isTrusted` 是 `[LegacyUnforgeable]`，
+  改 `Event.prototype` 没用；交给页面处理器时换一层 `Proxy`，`instanceof` / `type` / `target` 全都正常。
+- **原生性逐项对齐**：访问器与方法的 `name`、`length`、`toString()` 与浏览器原生值一致
+  （`function get hidden() { [native code] }`、`addEventListener.length === 2`）。
+- **`__DFG_HOOK__` 默认不存在**：并入新的 `exposeApi` 模块，默认关闭；也不再往 `documentElement`
+  写 `data-dfg` 属性。
+- **配置通道改名 + 随机化**：静态名只在首次加载用一次；之后用每个安装随机生成的 token 通道。
+- **同步 marker 变成“随机名字 + 隐藏读取”**：`sessionStorage` 里的键名每次安装随机生成（`k` + 8 位
+  随机 hex），hook 靠值的形状认领；`getItem` / `setItem` / `key()` / `length` 对这个键全部隐身。
+  历史版本遗留的 `__dfh` / `__vs` 会被自动清理。
+- **假全屏自洽**：`innerWidth/innerHeight`、`outerWidth/outerHeight`、`screenX/screenY`、
+  `Element.matches(':fullscreen')`、`Document.querySelector(':fullscreen')`、
+  `webkitIsFullScreen` 全部跟着切到“已全屏”。
+- 删掉了 `oncontextmenu` / `oncopy` 等一批“ghost 化”补丁 —— `preventDefault` 已经失效，
+  多改一个属性就多一处指纹。
+
+### 新增模块
+
+- `workerTimers` 改为**默认开启**（后台标签页被节流到 1s/60s 本身就是“你没在看”的证据），
+  并顺带接管 `requestIdleCallback`。
+- 新增 `pointerLock`：`pointerLockElement` 恒非空，`exitPointerLock()` 无效。
+
+### 测试
+
+- `npm test` 从 22 项扩到 **44 项**，新增“合成事件必须送达 / 真实事件必须被吞 / getter 原生性 /
+  body 级 onmouseout / `:fullscreen` 一致性 / marker 隐身 / 默认无全局”。
+- 新增 `npm run check` 里的 `tools/config-sync.js`：校验 hook / agent / popup 三处模块表
+  的键名、顺序、默认值、版本号，防止位图配置错位（这次就抓到了 `hud` 与 `pointerLock` 顺序不一致）。
+- 新增 `tools/probe.js`（真机探针）与 `tests/probe.html`（20 项取证页）：用 CDP 把 hook 注入
+  真实 Chrome 的 `document_start`，输出“页面能看到什么”，可与 `--nohook=1` 的原生基线逐项对比。
+- 新增 `tools/install-test.js`（**真安装**验证）：用 CDP `Extensions.loadUnpacked` 把扩展装进一次性
+  profile，走完“弹窗写开关 → 打开自测页 → 刷新 → 点页面自己的全屏按钮 → 冻结 → 真实按键”全流程，
+  无需 `--load-extension`（Chrome 137+ 已移除该参数）。实测 15/15、假全屏自洽、真实按键被吞。
+- 弹窗修复：在 `chrome-extension://` 等非网页环境下不再把扩展 ID 当“本站”显示。
+- `tests/detector.html` 扩到 **15 项**，其中第 9 项就是“自派发探针”。
+
 ## 1.1.0
 
 首个公开发布版本，相比内部试用版的变化：
