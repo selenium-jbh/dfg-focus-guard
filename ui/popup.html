@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+  <title>DFG 焦点守护</title>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot" id="dot"></span>
+      <strong>DFG 焦点守护</strong>
+    </div>
+    <label class="sw">
+      <input type="checkbox" id="global">
+      <span></span>
+    </label>
+  </header>
+
+  <section class="site">
+    <div class="site-host" id="host">读取中…</div>
+    <div class="site-row">
+      <span class="muted" id="site-state">—</span>
+      <label class="sw small">
+        <input type="checkbox" id="site">
+        <span></span>
+      </label>
+    </div>
+  </section>
+
+  <section class="grid" id="grid"></section>
+
+  <footer>
+    <button id="reload" class="btn">刷新当前页使设置生效</button>
+    <p class="hint">首次使用：先在本页点一次插件图标授予访问权限，再刷新页面。</p>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

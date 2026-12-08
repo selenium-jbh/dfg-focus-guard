@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DFG 检测自测页</title>
+<style>
+  :root { --bg:#0b0f14; --panel:#121821; --line:#1e2836; --txt:#d7e2ee; --muted:#7d8ea3;
+          --ok:#4ade80; --bad:#f87171; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:28px 20px 60px; background:var(--bg); color:var(--txt);
+         font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif; }
+  .wrap { max-width:880px; margin:0 auto; }
+  h1 { font-size:20px; margin:0 0 6px; letter-spacing:.3px; }
+  .sub { color:var(--muted); font-size:13px; margin:0 0 20px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; margin:0 0 18px; }
+  button { padding:8px 14px; border-radius:9px; border:1px solid #263242; background:#17202c;
+           color:#cfe0f3; font:inherit; font-size:13px; cursor:pointer; }
+  button:hover { background:#1d2937; border-color:#33445a; }
+  .score { display:flex; align-items:baseline; gap:10px; margin:0 0 14px; }
+  .score b { font-size:26px; font-variant-numeric:tabular-nums; }
+  ul { list-style:none; padding:0; margin:0; }
+  li { display:grid; grid-template-columns:22px 1fr auto; gap:10px; align-items:center;
+       padding:9px 12px; border:1px solid var(--line); border-radius:10px; margin-bottom:6px;
+       background:var(--panel); }
+  li .mark { font-weight:700; }
+  li .name { font-size:13.5px; }
+  li .val { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:var(--muted);
+            max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  li.ok .mark { color:var(--ok); }
+  li.bad .mark { color:var(--bad); }
+  li.bad { border-color:#3a2530; }
+  .note { margin-top:18px; padding:12px 14px; border:1px dashed #2a3646; border-radius:10px;
+          color:var(--muted); font-size:12.5px; }
+  code { font-family:ui-monospace,Consolas,monospace; color:#9fd2ff; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>DFG 检测自测页</h1>
+  <p class="sub">启用插件后打开本页：切到别的标签 / 别的窗口再回来，下面的计数应始终为 0，状态灯保持绿色。</p>
+
+  <div class="bar">
+    <button id="btn-fs">① 请求全屏</button>
+    <button id="btn-exit">② 主动退出全屏</button>
+    <button id="btn-reset">③ 清零计数</button>
+    <button id="btn-escape">④ 测试 Escape 拦截</button>
+  </div>
+
+  <div class="score"><b id="score">0/0</b><span class="sub" style="margin:0" id="verdict">等待检测…</span></div>
+  <ul id="list"></ul>
+
+  <div class="note">
+    本页与真实监考页使用同一套检测手法：<code>visibilitychange</code>、<code>window.blur</code>、
+    <code>document.hidden</code>、<code>hasFocus()</code>、<code>fullscreenElement</code>、
+    <code>outerWidth</code> 差值、<code>console</code> getter 陷阱、<code>contextmenu</code> preventDefault。
+    若全部通过，说明这一层绕过在目标站点上同样成立。
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var S = {
+    blur: 0, focus: 0, visEvent: 0, fsEvent: 0, mouseLeave: 0,
+    fsReq: 0, fsExit: 0, consoleLeak: 0, ctxBlocked: 0, escBlocked: 0,
+    beforeUnload: 0, fsLog: [], captureKey: 0
+  };
+
+  /* ---------- 页面侧监听：与真实监考页一样的写法 ---------- */
+  document.addEventListener('visibilitychange', function () { S.visEvent++; });
+  window.addEventListener('blur', function () { S.blur++; });
+  window.addEventListener('focus', function () { S.focus++; });
+  // 模拟真实页面：全屏变化时按 fullscreenElement 判断“进入”还是“退出”
+  document.addEventListener('fullscreenchange', function () {
+    S.fsEvent++;
+    S.fsLog.push(!!document.fullscreenElement);
+  });
+  document.addEventListener('mouseleave', function () { S.mouseLeave++; });
+  window.addEventListener('beforeunload', function (e) { S.beforeUnload++; e.preventDefault(); return 'x'; });
+
+  document.onvisibilitychange = function () { S.visEvent += 100; };  // 属性写法
+  window.onblur = function () { S.blur += 100; };
+
+  // 模拟真实页面：document 捕获阶段监听按键（F12 之类）
+  document.addEventListener('keydown', function () { S.captureKey++; }, true);
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F12', bubbles: true, cancelable: true }));
+
+  // 右键被页面禁用（真实监考页常见写法）
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  // console getter 陷阱：控制台一展开就会触发
+  var bait = document.createElement('img');
+  Object.defineProperty(bait, 'id', {
+    get: function () { S.consoleLeak++; return 'x'; }
+  });
+  console.log(bait);
+
+  document.getElementById('btn-fs').addEventListener('click', function () {
+    S.fsReq++;
+    try {
+      var p = document.documentElement.requestFullscreen();
+      if (p && p.catch) { p.catch(function () {}); }
+    } catch (e) {}
+  });
+
+  document.getElementById('btn-exit').addEventListener('click', function () {
+    S.fsExit++;
+    try {
+      var p = document.exitFullscreen();
+      if (p && p.catch) { p.catch(function () {}); }
+    } catch (e) {}
+  });
+
+  document.getElementById('btn-reset').addEventListener('click', function () {
+    S.blur = S.focus = S.visEvent = S.fsEvent = S.mouseLeave = 0;
+    S.fsReq = S.fsExit = S.consoleLeak = S.ctxBlocked = S.escBlocked = 0;
+    render();
+  });
+
+  document.getElementById('btn-escape').addEventListener('click', function () {
+    var e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    var stopped = false;
+    var h = function (ev) { ev.preventDefault(); };
+    document.addEventListener('keydown', h);
+    document.body.dispatchEvent(e);
+    document.removeEventListener('keydown', h);
+    S.escBlocked = e.defaultPrevented ? 0 : 1;   // 0 = 拦截成功
+    render();
+  });
+
+  /* ---------- 检查项 ---------- */
+  function farApart() {
+    return Math.abs((window.outerWidth || 0) - (window.innerWidth || 0)) > 140 ||
+           Math.abs((window.outerHeight || 0) - (window.innerHeight || 0)) > 160;
+  }
+
+  var CHECKS = [
+    { name: 'document.hidden 恒为 false', ok: function () { return document.hidden === false; },
+      val: function () { return String(document.hidden); } },
+    { name: "visibilityState 恒为 'visible'", ok: function () { return document.visibilityState === 'visible'; },
+      val: function () { return String(document.visibilityState); } },
+    { name: 'hasFocus() 恒为 true', ok: function () { return document.hasFocus() === true; },
+      val: function () { return String(document.hasFocus()); } },
+    { name: '未派发 window blur', ok: function () { return S.blur === 0; },
+      val: function () { return 'blur ×' + S.blur; } },
+    { name: '未派发 visibilitychange', ok: function () { return S.visEvent === 0; },
+      val: function () { return 'change ×' + S.visEvent; } },
+    { name: '未派发 document mouseleave', ok: function () { return S.mouseLeave === 0; },
+      val: function () { return 'leave ×' + S.mouseLeave; } },
+    { name: 'fullscreenElement 非空（请求全屏后）', ok: function () { return S.fsReq === 0 ? true : !!document.fullscreenElement; },
+      val: function () { return S.fsReq === 0 ? '未请求，跳过' : (document.fullscreenElement ? 'Element' : 'null'); } },
+    { name: '全屏事件只会被读成“进入”，不会读成“退出”', ok: function () { return S.fsLog.every(Boolean); },
+      val: function () { return '事件 ×' + S.fsLog.length + (S.fsLog.length ? '，非空 ' + S.fsLog.filter(Boolean).length : ''); } },
+    { name: 'document 捕获阶段按键监听被拦（防 shortcut_blocked）', ok: function () { return S.captureKey === 0; },
+      val: function () { return '命中 ×' + S.captureKey; } },
+    { name: '窗口尺寸差值正常（无控制台迹象）', ok: function () { return !farApart(); },
+      val: function () { return 'Δw ' + (window.outerWidth - window.innerWidth) + ' / Δh ' + (window.outerHeight - window.innerHeight); } },
+    { name: 'console getter 陷阱未触发', ok: function () { return S.consoleLeak === 0; },
+      val: function () { return 'leak ×' + S.consoleLeak; } },
+    { name: '右键未被页面拦截（可读题复制）', ok: function () { return S.ctxChecked ? S.ctxBlocked === 0 : true; },
+      val: function () { return S.ctxChecked ? (S.ctxBlocked ? 'blocked' : 'allowed') : '点右键测试'; } },
+    { name: 'beforeunload 未派发', ok: function () { return S.beforeUnload === 0; },
+      val: function () { return 'unload ×' + S.beforeUnload; } }
+  ];
+
+  // 右键：window 冒泡阶段是事件路径的最后一站，此时才看得到页面是否阻止了默认行为
+  S.ctxChecked = false;
+  window.addEventListener('contextmenu', function (e) {
+    S.ctxChecked = true;
+    S.ctxBlocked = e.defaultPrevented ? 1 : 0;
+    render();
+  });
+  document.documentElement.addEventListener('mouseleave', function () { S.mouseLeave++; });
+
+  function render() {
+    var ul = document.getElementById('list');
+    ul.innerHTML = '';
+    var pass = 0;
+    CHECKS.forEach(function (c) {
+      var ok = false, v = '';
+      try { ok = !!c.ok(); v = c.val(); } catch (e) { v = String(e); }
+      if (ok) { pass++; }
+      var li = document.createElement('li');
+      li.className = ok ? 'ok' : 'bad';
+      li.innerHTML = '<span class="mark">' + (ok ? '✓' : '✗') + '</span>' +
+                     '<span class="name"></span><span class="val"></span>';
+      li.querySelector('.name').textContent = c.name;
+      li.querySelector('.val').textContent = v;
+      ul.appendChild(li);
+    });
+    document.getElementById('score').textContent = pass + '/' + CHECKS.length;
+    document.getElementById('verdict').textContent =
+      pass === CHECKS.length ? '全部通过：检测层已被豁免' :
+      (pass >= CHECKS.length - 1 ? '接近通过：还有 1 项待确认（试试切标签后再回来）' : '未通过：请确认插件已在本站启用并刷新页面');
+  }
+
+  setInterval(render, 500);
+  render();
+})();
+</script>
+</body>
+</html>

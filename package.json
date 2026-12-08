@@ -1,0 +1,17 @@
+{
+  "name": "dfg-focus-guard",
+  "version": "1.1.0",
+  "private": true,
+  "description": "A Manifest V3 extension that makes pages believe the tab is visible, focused and still in fullscreen.",
+  "license": "MIT",
+  "scripts": {
+    "check": "node --check src/hook.js && node --check src/agent.js && node --check ui/popup.js",
+    "test": "node tools/hook-smoke.js",
+    "serve": "python -m http.server 8123 --bind 127.0.0.1",
+    "test:e2e": "node tools/e2e.js --ext=. --url=http://127.0.0.1:8123/detector.html",
+    "test:e2e:site": "node tools/make-test-ext.js . .dfg-test-ext 127.0.0.1:8123 && node tools/e2e.js --ext=.dfg-test-ext --url=http://127.0.0.1:8123/detector.html"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

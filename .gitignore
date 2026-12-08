@@ -1,0 +1,18 @@
+# 依赖与产物
+node_modules/
+dist/
+*.zip
+
+# 本机安装/调试残留
+.dfg-*
+.chk-*
+*.crx
+*.pem
+*.log
+site-probe.png
+
+# 编辑器
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
