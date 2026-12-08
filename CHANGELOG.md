@@ -1,5 +1,22 @@
 # 更新日志
 
+## 1.2.2
+
+修复远程终端“连接状态为绿色、终端区域却完全空白”的兼容性问题。
+
+- **前台恢复原生计时语义**：`workerTimers` 不再把可见页面的 `setTimeout` / `setInterval` /
+  `requestIdleCallback` 转给 Worker；只有原生 `document.hidden === true` 时才尝试后台保活。
+  React、xterm 与 WebSocket 的前台渲染时序因此保持不变。
+- **CSP 异步拒绝回退**：部分站点的 CSP 会让 `new Worker(blob:)` 先返回对象、随后再触发
+  `error`。现在捕获 `error` / `messageerror`，终止失效 Worker，并把仍在等待的一次性及循环任务
+  转回原生计时器；迟到的旧 Worker 消息不会重复执行。
+- **回归测试**：假 DOM 新增前台原生计时与 Worker 故障回退断言；真实 Chrome 使用原始考试前端 +
+  本地模拟双 SSH/WebSocket 终端复测，默认配置下两个终端均显示连接信息与 Shell 输出。
+
+## 1.2.1
+
+- 增加 UTF-8 编码检查与 Chrome 扩展安装测试的版本兼容回退。
+
 ## 1.2.0
 
 这一版的主题是**“让页面看不出自己被接管”**。1.1.0 的功能是对的，但痕迹太多：只要页面按常规写法

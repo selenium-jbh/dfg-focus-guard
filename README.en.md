@@ -42,7 +42,8 @@ __DFG_HOOK__.state()   // { armed: true, cfg: {...}, blocked: { visibilitychange
 `outerWidth-innerWidth` DevTools heuristics, `console` getter traps, `beforeunload` / `unload` /
 `pagehide`, `contextmenu` / `copy` / `paste` blocking, F12 / Ctrl+Shift+I blocking,
 document-capture `keydown` listeners, `fn.toString()` / `name` / `length` tamper checks, background
-timer throttling and rAF stalls.
+timer throttling and rAF stalls. Foreground timers stay native; the background Blob Worker is used
+only while the page is natively hidden and automatically falls back to native timers if CSP rejects it.
 
 ## Why the page cannot tell
 
@@ -62,7 +63,7 @@ timer throttling and rAF stalls.
 
 ```bash
 npm run check          # syntax + module-table/version consistency
-npm test               # 44 assertions against a fake DOM
+npm test               # 49 assertions against a fake DOM
 npm run verify         # real Chrome probe (hook + agent), prints what the page can see
 npm run verify:native  # same probe with no injection, as a native baseline
 npm run serve          # http://127.0.0.1:8123/tests/detector.html (15 checks)

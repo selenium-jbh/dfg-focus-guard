@@ -778,10 +778,49 @@
 
     var nSetTimeout = W.setTimeout, nClearTimeout = W.clearTimeout;
     var nSetInterval = W.setInterval, nClearInterval = W.clearInterval;
-    var worker = null, seq = 0, pending = Object.create(null);
+    var worker = null, workerFailed = false, seq = 0, pending = Object.create(null);
+
+    function hiddenNow() {
+      /* 必须读原生 hidden：覆盖后的 document.hidden 在武装时永远是 false。 */
+      try { return NATIVE_HIDDEN ? !!NATIVE_HIDDEN.call(doc) : false; } catch (e) { return false; }
+    }
+
+    function fire(id, mode) {
+      var t = pending[id];
+      /* Worker 出错回退后，旧消息即使晚到也不能重复执行原生任务。 */
+      if (!t || (mode && t.mode !== mode)) { return; }
+      if (!t.rep) { delete pending[id]; }
+      try { t.cb.apply(W, t.args); } catch (e) { nSetTimeout.call(W, function () { throw e; }, 0); }
+    }
+
+    function armNative(id, t, delay) {
+      var nativeFn = t.rep ? nSetInterval : nSetTimeout;
+      t.mode = 'native';
+      t.nativeId = nativeFn.call(W, function () { fire(id, 'native'); }, Math.max(0, Number(delay) || 0));
+    }
+
+    function failWorker() {
+      if (workerFailed) { return; }
+      workerFailed = true;
+      var old = worker;
+      worker = null;
+      if (old) {
+        try { old.onmessage = null; old.onerror = null; old.onmessageerror = null; } catch (e0) {}
+        try { old.terminate(); } catch (e1) {}
+      }
+      /* CSP 可能让 new Worker() 成功、随后才派发 error。把仍在等待的任务
+         全部转回原生计时器，避免 React/xterm 的回调永久丢失。 */
+      var ids = Object.keys(pending);
+      for (var i = 0; i < ids.length; i++) {
+        var id = ids[i], t = pending[id];
+        if (!t || t.mode !== 'worker') { continue; }
+        armNative(id, t, t.rep ? t.ms : Math.max(0, t.due - Date.now()));
+      }
+    }
 
     function ensure() {
       if (worker) { return worker; }
+      if (workerFailed) { return null; }
       try {
         var src = '"use strict";var h=Object.create(null);onmessage=function(e){var d=e.data;' +
           'if(d.op==="set"){var id=d.id;var f=function(){postMessage(id)};' +
@@ -789,36 +828,47 @@
           'else{var r=h[d.id];if(r){if(r.rep){clearInterval(r.nid)}else{clearTimeout(r.nid)}delete h[d.id];}}};';
         var url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
         worker = new Worker(url);
-        worker.onmessage = function (ev) { fire(ev.data); };
-      } catch (e) { worker = null; }
+        worker.onmessage = function (ev) { fire(ev.data, 'worker'); };
+        worker.onerror = function (ev) {
+          try { if (ev && ev.preventDefault) { ev.preventDefault(); } } catch (e) {}
+          failWorker();
+        };
+        worker.onmessageerror = failWorker;
+      } catch (e) {
+        worker = null;
+        workerFailed = true;
+      }
       return worker;
-    }
-
-    function fire(id) {
-      var t = pending[id];
-      if (!t) { return; }
-      if (!t.rep) { delete pending[id]; }
-      try { t.cb.apply(W, t.args); } catch (e) { nSetTimeout.call(W, function () { throw e; }, 0); }
     }
 
     function schedule(cb, ms, extra, repeat) {
       var nativeFn = repeat ? nSetInterval : nSetTimeout;
-      if (typeof cb !== 'function' || !(ARMED && cfg.workerTimers)) {
+      /* 前台绝不动原生时序。xterm、React、WebSocket 的渲染和状态更新
+         与后台保活无关，统一转 Worker 只会在 CSP 页面上制造空白终端。 */
+      if (typeof cb !== 'function' || !(ARMED && cfg.workerTimers) || !hiddenNow()) {
         return nativeFn.apply(W, [cb, ms].concat(extra));
       }
       var w = ensure();
       if (!w) { return nativeFn.apply(W, [cb, ms].concat(extra)); }
       seq = (seq + 1) % 2000000000;
       var id = TIMER_BASE + seq;
-      pending[id] = { cb: cb, args: extra, rep: !!repeat };
-      try { w.postMessage({ op: 'set', id: id, ms: Math.max(0, Number(ms) || 0), rep: !!repeat }); }
-      catch (e) { delete pending[id]; return nativeFn.apply(W, [cb, ms].concat(extra)); }
+      var delay = Math.max(0, Number(ms) || 0);
+      pending[id] = {
+        cb: cb, args: extra, rep: !!repeat, ms: delay,
+        due: Date.now() + delay, mode: 'worker', nativeId: null
+      };
+      try { w.postMessage({ op: 'set', id: id, ms: delay, rep: !!repeat }); }
+      catch (e) { failWorker(); }
       return id;
     }
 
     function cancel(id, repeat) {
       if (typeof id === 'number' && id >= TIMER_BASE && pending[id]) {
+        var t = pending[id];
         delete pending[id];
+        if (t.mode === 'native') {
+          return (t.rep ? nClearInterval : nClearTimeout).call(W, t.nativeId);
+        }
         try { if (worker) { worker.postMessage({ op: 'clear', id: id }); } } catch (e) {}
         return;
       }
@@ -836,12 +886,12 @@
       W.clearInterval = mimic(function clearInterval(id) { return cancel(id, true); }, nClearInterval);
     } catch (e) {}
 
-    /* requestIdleCallback 在后台同样被“冻结”，一并接管 */
+    /* requestIdleCallback 只在真正进入后台时接管，前台保留原生实现。 */
     try {
       var nRic = W.requestIdleCallback, nCic = W.cancelIdleCallback;
       if (typeof nRic === 'function') {
         W.requestIdleCallback = mimic(function requestIdleCallback(cb, opts) {
-          if (!(ARMED && cfg.workerTimers) || typeof cb !== 'function') {
+          if (!(ARMED && cfg.workerTimers && hiddenNow()) || typeof cb !== 'function') {
             return nRic.apply(W, arguments);
           }
           var start = 0;

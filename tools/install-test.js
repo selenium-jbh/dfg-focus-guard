@@ -1,18 +1,23 @@
-/* 真安装验证：把扩展真正装进一个全新的临时 profile，然后按用户流程走一遍：
-   设站点开关 → 打开自测页 → 刷新 → 点页面自己的全屏按钮 → 冻结/切标签 → 真实按键。
-   全程不碰你正在用的 Chrome profile。
+/* 真安装验证：把扩展**真正装进**一个全新的一次性 profile，然后按用户流程走一遍：
+   设站点开关 → 打开自测页 → 刷新 → 点页面自己的全屏按钮 → 冻结 → 真实按键 → 读分数。
 
-   安装方式自动选择：
-     · Chrome 128+  → CDP `Extensions.loadUnpacked`（无需命令行参数）
-     · Chrome ≤127  → 退回 `--load-extension` 启动参数（该 CDP 域不存在）
-   用法：node tools/install-test.js  [--ext=.]  [--keep=1] */
+   安装方式自动选择（两台机器/两个版本的 Chrome 都能跑）：
+     1. Chrome 128+ 优先走 CDP `Extensions.loadUnpacked`。
+     2. Chrome ≤127 或 CDP 接口不可用时，退回 `--load-extension=PATH`（137+ 已移除该参数）。
+   若两种都不可用（例如 ≥137 但 CDP 接口被禁用），会明确报错而不是假装成功。
+
+   用法：
+     node tools/install-test.js
+     node tools/install-test.js --chrome="C:\path\to\chrome.exe"
+     node tools/install-test.js --force-flag=1     # 强制走 --load-extension（验证回退分支）
+   全程不碰你正在用的 Chrome profile。
+*/
 'use strict';
 
 const http = require('node:http');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
 const argv = {};
@@ -20,16 +25,19 @@ for (const a of process.argv.slice(2)) {
   const m = /^--([^=]+)=(.*)$/.exec(a);
   if (m) argv[m[1]] = m[2];
 }
+
 const EXT = path.resolve(ROOT, argv.ext || '.');
 const PORT = Number(argv.port || 8137);
 const CDP_PORT = Number(argv.cdp || 9471);
 const KEEP = argv.keep === '1';
-
-const CHROME = process.env.DFG_CHROME ||
+const FORCE_FLAG = argv['force-flag'] === '1';
+const CHROME = argv.chrome || process.env.DFG_CHROME ||
   path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe');
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.json': 'application/json' };
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.json': 'application/json'
+};
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -66,7 +74,9 @@ class CDP {
     this.ws.send(JSON.stringify(p));
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      setTimeout(() => { if (this.pending.has(id)) { this.pending.delete(id); reject(new Error('CDP 超时 ' + method)); } }, 20000);
+      setTimeout(() => {
+        if (this.pending.has(id)) { this.pending.delete(id); reject(new Error('CDP 超时 ' + method)); }
+      }, 20000);
     });
   }
 }
@@ -104,80 +114,138 @@ async function openTab(cdp, url) {
   return { targetId, sessionId };
 }
 
+function killTree(child) {
+  if (!child) { return; }
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    } else {
+      child.kill('SIGKILL');
+    }
+  } catch (e) {
+    try { child.kill(); } catch (e2) {}
+  }
+}
+
+async function launch(profile, extraArgs) {
+  const args = [
+    '--user-data-dir=' + profile,
+    '--no-first-run', '--no-default-browser-check', '--disable-features=Translate',
+    '--remote-debugging-port=' + CDP_PORT, '--remote-allow-origins=*',
+    '--enable-unsafe-extension-debugging',
+    '--window-size=1280,900', '--window-position=-3200,-3200',
+    ...extraArgs,
+    'about:blank'
+  ];
+  const child = spawn(CHROME, args, { stdio: 'ignore' });
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const ver = await waitVersion(CDP_PORT, 25000);
+      const cdp = await connect(ver.webSocketDebuggerUrl);
+      return { child, cdp, version: ver.Browser };
+    } catch (e) {
+      lastErr = e;
+      await sleep(600);
+    }
+  }
+  killTree(child);
+  throw new Error('浏览器没起来: ' + (lastErr && lastErr.message));
+}
+
+// 走 CDP：Chrome ≥ 128
+async function installViaCdp(cdp) {
+  try {
+    const r = await cdp.send('Extensions.loadUnpacked', { path: EXT });
+    return r && r.id ? { id: r.id, mode: 'cdp' } : null;
+  } catch (e) {
+    return { error: e.message };
+  }
+}
+
+// 走命令行参数：Chrome ≤ 136，从 chrome://extensions 读出 ID
+async function installViaFlag(cdp) {
+  const page = await openTab(cdp, 'chrome://extensions');
+  const deadline = Date.now() + 12000;
+  while (Date.now() < deadline) {
+    try {
+      const info = await evalJs(cdp, page.sessionId, `(() => {
+        const mgr = document.querySelector('extensions-manager');
+        if (!mgr || !mgr.shadowRoot) return null;
+        const list = mgr.shadowRoot.querySelector('extensions-item-list');
+        if (!list || !list.shadowRoot) return null;
+        const items = Array.from(list.shadowRoot.querySelectorAll('extensions-item'));
+        const out = items.map((i) => {
+          const n = i.shadowRoot && i.shadowRoot.querySelector('#name');
+          const tg = i.shadowRoot && i.shadowRoot.querySelector('#enableToggle');
+          return { id: i.getAttribute('id'), name: n ? n.textContent.trim() : '?', enabled: tg ? !!tg.checked : null };
+        });
+        return out.length ? out : null;
+      })()`);
+      if (info && info.length) {
+        const hit = info.find((x) => /DFG|焦点/.test(x.name)) || info[0];
+        return { id: hit.id, mode: 'flag', items: info };
+      }
+    } catch (e) {}
+    await sleep(300);
+  }
+  return null;
+}
+
 (async () => {
   const srv = await serve();
   const profile = path.join(path.dirname(ROOT), '.chrome-install-profile-' + Date.now());
   fs.rmSync(profile, { recursive: true, force: true });
 
-  const out = { ext: EXT, profile, browser: null };
-  let cdp = null;
+  const out = { ext: EXT, chrome: CHROME, profile, browser: null };
   let child = null;
-
-  function launch(extra) {
-    const args = [
-      '--user-data-dir=' + profile,
-      '--no-first-run', '--no-default-browser-check', '--disable-features=Translate',
-      '--remote-debugging-port=' + CDP_PORT, '--remote-allow-origins=*',
-      '--enable-unsafe-extension-debugging',
-      '--window-size=1280,900', '--window-position=-3200,-3200'
-    ].concat(extra || [], ['about:blank']);
-    return spawn(CHROME, args, { stdio: 'ignore' });
-  }
-
-  async function stop() {
-    try { if (cdp) cdp.ws.close(); } catch (e) {}
-    cdp = null;
-    try { if (child) child.kill(); } catch (e) {}
-    child = null;
-    await sleep(1500);
-  }
-
-  // Chrome 127 及更早版本没有 Extensions 域，用 chrome://extensions 读回扩展 ID
-  const LIST_ITEMS = `(() => {
-    const mgr = document.querySelector('extensions-manager');
-    if (!mgr || !mgr.shadowRoot) return [];
-    const list = mgr.shadowRoot.querySelector('extensions-item-list');
-    const items = list && list.shadowRoot ? Array.from(list.shadowRoot.querySelectorAll('extensions-item')) : [];
-    return items.map((i) => {
-      const n = i.shadowRoot && i.shadowRoot.querySelector('#name');
-      return { id: i.getAttribute('id'), name: n ? n.textContent.trim() : '' };
-    });
-  })()`;
+  let cdp = null;
 
   try {
-    /* 1. 优先走 CDP 原装（Chrome 128+），失败则退回 --load-extension 启动 */
-    child = launch();
-    let ver = await waitVersion(CDP_PORT, 25000);
-    out.browser = ver.Browser;
-    cdp = await connect(ver.webSocketDebuggerUrl);
+    /* 1. 第一次启动：先试 CDP 安装 */
+    let browser = await launch(profile, []);
+    child = browser.child;
+    cdp = browser.cdp;
+    out.browser = browser.version;
 
-    try {
-      const r = await cdp.send('Extensions.loadUnpacked', { path: EXT });
-      out.loaded = r;
-      out.extId = r && r.id;
-      out.installMethod = 'cdp:Extensions.loadUnpacked';
-    } catch (e) {
-      out.loadError = e.message;
+    let installed = null;
+    if (!FORCE_FLAG) {
+      installed = await installViaCdp(cdp);
+      if (installed && installed.error) { out.cdpInstallError = installed.error; installed = null; }
+    } else {
+      out.cdpInstallError = '跳过（--force-flag=1）';
     }
 
-    if (!out.extId) {
-      await stop();
-      out.installMethod = 'cli:--load-extension';
-      child = launch(['--load-extension=' + EXT]);
-      ver = await waitVersion(CDP_PORT, 25000);
-      cdp = await connect(ver.webSocketDebuggerUrl);
-      const extTab = await openTab(cdp, 'chrome://extensions');
-      await sleep(2200);
-      const items = await evalJs(cdp, extTab.sessionId, LIST_ITEMS);
-      out.extensions = items;
-      const mine = (items || []).find((i) => String(i.name).indexOf('DFG') >= 0);
-      if (!mine) throw new Error('--load-extension 启动后仍没找到扩展');
-      out.extId = mine.id;
+    /* 2. 回退：用 --load-extension 重新启动 */
+    if (!installed || !installed.id) {
+      try { cdp.ws.close(); } catch (e) {}
+      killTree(child);
+      child = null;
+      await sleep(1200);
+
+      browser = await launch(profile, [
+        '--load-extension=' + EXT,
+        '--disable-extensions-except=' + EXT
+      ]);
+      child = browser.child;
+      cdp = browser.cdp;
+
+      installed = await installViaFlag(cdp);
+      if (!installed) {
+        out.ok = false;
+        out.error = '两种安装方式都失败：本机 Chrome 既没有 CDP Extensions 接口（需 ≥126），' +
+          '也不支持 --load-extension（137+ 已移除）。请手动在 chrome://extensions 里加载已解压。';
+        return;
+      }
     }
 
-    /* 2. 用扩展自己的页面写 storage，等价于用户在弹窗里点开关 */
+    out.installMode = installed.mode;
+    out.extId = installed.id;
+    if (installed.items) { out.extensionList = installed.items; }
+
+    /* 3. 用扩展自己的页面写 storage，等价于用户在弹窗里点开关 */
     const popup = await openTab(cdp, 'chrome-extension://' + out.extId + '/ui/popup.html');
-    await sleep(800);
+    await sleep(700);
     out.popup = await evalJs(cdp, popup.sessionId, `({
       title: document.title,
       host: (document.getElementById('host')||{}).textContent,
@@ -194,7 +262,7 @@ async function openTab(cdp, url) {
       }, () => resolve(true));
     })`);
 
-    /* 3. 打开自测页（模拟用户：启用后刷新一次） */
+    /* 4. 打开自测页并刷新一次（第二次加载 → 零时差武装） */
     const url = 'http://127.0.0.1:' + PORT + '/tests/detector.html';
     const page = await openTab(cdp, url);
     const deadline = Date.now() + 15000;
@@ -203,8 +271,8 @@ async function openTab(cdp, url) {
       if (st && st.r === 'complete' && st.h === url) break;
       await sleep(150);
     }
-    await sleep(800);
-    await cdp.send('Page.reload', {}, page.sessionId);   // 第二次加载：零时差武装
+    await sleep(500);
+    await cdp.send('Page.reload', {}, page.sessionId);
     await sleep(1800);
 
     out.firstLoad = await evalJs(cdp, page.sessionId, `({
@@ -215,7 +283,7 @@ async function openTab(cdp, url) {
       storageKeys: (() => { const k=[]; try { for (let i=0;i<sessionStorage.length;i++) k.push(sessionStorage.key(i)); } catch(e){} return k; })()
     })`);
 
-    /* 4. 点一下页面自己的“请求全屏”：假全屏必须真的骗过页面 */
+    /* 5. 点页面自己的“请求全屏” */
     await evalJs(cdp, page.sessionId, "document.getElementById('btn-fs').click(); true");
     await sleep(500);
     out.afterFullscreenClick = await evalJs(cdp, page.sessionId, `({
@@ -223,18 +291,17 @@ async function openTab(cdp, url) {
       fullscreenElement: !!document.fullscreenElement,
       matchesFullscreen: document.documentElement.matches(':fullscreen'),
       inner: window.innerWidth + 'x' + window.innerHeight,
-      screen: screen.width + 'x' + screen.height,
-      realFullscreen: getComputedStyle(document.documentElement).getPropertyValue('background-color')
+      screen: screen.width + 'x' + screen.height
     })`);
 
-    /* 5. 冻结页面：原生会变 hidden，被接管后应当无感 */
+    /* 6. 冻结页面 */
     await cdp.send('Page.setWebLifecycleState', { state: 'frozen' }, page.sessionId);
     await sleep(600);
     out.frozen = await evalJs(cdp, page.sessionId, '({hidden: document.hidden, vis: document.visibilityState})');
     try { await cdp.send('Page.setWebLifecycleState', { state: 'active' }, page.sessionId); } catch (e) {}
     await sleep(400);
 
-    /* 6. 真实（trusted）按键被吞、页面自派发的合成按键照常送达 */
+    /* 7. 真实按键被吞、合成按键送达 */
     await evalJs(cdp, page.sessionId,
       "window.__K = 0; document.addEventListener('keydown', function(){ window.__K++; }, true); true");
     await cdp.send('Input.dispatchKeyEvent', {
@@ -255,6 +322,7 @@ async function openTab(cdp, url) {
       trustedSwallowed: afterTrusted === 0,
       syntheticDelivered: afterSynthetic === afterTrusted + 1
     };
+
     out.checks = await evalJs(cdp, page.sessionId, `(() => {
       const ul = document.getElementById('list');
       if (!ul) return null;
@@ -262,7 +330,7 @@ async function openTab(cdp, url) {
         const n = li.querySelector('.name'), v = li.querySelector('.val');
         return (li.className === 'ok' ? 'PASS ' : 'FAIL ') + (n ? n.textContent : '') + (v ? '  [' + v.textContent + ']' : '');
       });
-    })()`);
+    })`);
 
     out.ok = true;
   } catch (e) {
@@ -270,11 +338,15 @@ async function openTab(cdp, url) {
     out.error = e.message;
   } finally {
     try { if (cdp) cdp.ws.close(); } catch (e) {}
-    try { if (child) child.kill(); } catch (e) {}
+    killTree(child);
     srv.close();
     console.log(JSON.stringify(out, null, 2));
-    await sleep(400);
-    if (!KEEP) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) { console.log('profile 未删除:', profile); } }
+    await sleep(500);
+    if (!KEEP) {
+      for (let i = 0; i < 6; i++) {
+        try { fs.rmSync(profile, { recursive: true, force: true }); break; } catch (e) { await sleep(500); }
+      }
+    }
     process.exit(out.ok ? 0 : 1);
   }
 })();

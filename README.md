@@ -5,7 +5,7 @@
 
 - 纯前端、无后台、**不联网**，权限只有 `storage` 和 `tabs`
 - 默认**不对任何站点生效**，按站点单独开关
-- 16 个模块可单独开关，三层自测（Node 单测 44 项 + 真机探针 + 浏览器自测页 15 项）
+- 16 个模块可单独开关，三层自测（Node 单测 49 项 + 真机探针 + 浏览器自测页 15 项）
 
 ---
 
@@ -48,7 +48,7 @@
 | `document` **捕获阶段**监听 `keydown`（F5/F11/F12/Ctrl+R/Ctrl+W） | 真实的按键事件不送达（合成事件照常送达） |
 | `document.pointerLockElement` / `exitPointerLock()` | 恒非空、退不出来，切窗口不丢锁 |
 | `window.blur()` | 无效 |
-| 后台标签页定时器被节流到 1s/60s | 由 Worker 计时接管，间隔保持稳定 |
+| 后台标签页定时器被节流到 1s/60s | 仅在原生页面隐藏时由 Worker 接管；前台保持原生，CSP 拒绝 Worker 时自动回退 |
 | 后台 `requestAnimationFrame` 停摆 | 由 Worker 16ms 心跳续跑 |
 | `fn.toString()` 反篡改检查 | 返回 `function x() { [native code] }`，且 `name` / `length` 与原生一致 |
 | “注册监听 → 自己 dispatchEvent 一次 → 看计数器”探针 | 合成事件**照常送达**，探针测不出异常 |
@@ -158,7 +158,7 @@ __DFG_HOOK__.state()
 
 ```bash
 npm run check     # 语法检查 + 三处模块表/版本号一致性校验
-npm test          # Node 假 DOM 单测，44 项断言
+npm test          # Node 假 DOM 单测，49 项断言
 ```
 
 真机探针（需要本机装 Chrome，会自己起静态服务器 + 拉起浏览器）：
@@ -225,7 +225,7 @@ ui/popup.html|css|js   弹窗：总开关、站点开关、16 个模块开关、
 icons/                 16/32/48/128 图标
 tests/detector.html    15 项浏览器自测页
 tests/probe.html       20 项取证页（真机探针用）
-tools/hook-smoke.js    Node 假 DOM 单测（44 项）
+tools/hook-smoke.js    Node 假 DOM 单测（49 项）
 tools/config-sync.js   三处模块表 / 版本号一致性校验
 tools/probe.js         CDP 真机探针（可对比原生基线）
 tools/install-test.js    CDP 真安装验证（Extensions.loadUnpacked，临时 profile）

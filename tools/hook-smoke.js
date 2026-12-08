@@ -149,7 +149,7 @@ function makeDOM() {
       this.body.__parent = this.documentElement;
       this.documentElement.__parent = this;
     }
-    get hidden() { return true; }
+    get hidden() { return this.__hidden !== false; }
     get visibilityState() { return 'hidden'; }
     get wasDiscarded() { return false; }
     get fullscreenElement() { return null; }
@@ -193,15 +193,15 @@ function build(opts) {
   const win = new D.FakeWindow();
   const doc = new D.FakeDocument();
   const storage = new D.FakeStorage();
-  const calls = { log: 0 };
+  const calls = { log: 0, nativeTimeouts: 0, nativeIntervals: 0 };
 
   if (opts.marker) storage.setItem('__vs', opts.marker);
 
   win.document = doc;
   win.screen = { width: 1920, height: 1080 };
-  win.setTimeout = (fn, ms) => global.setTimeout(fn, ms);
+  win.setTimeout = (fn, ms) => { calls.nativeTimeouts++; return global.setTimeout(fn, ms); };
   win.clearTimeout = (id) => global.clearTimeout(id);
-  win.setInterval = (fn, ms) => global.setInterval(fn, ms);
+  win.setInterval = (fn, ms) => { calls.nativeIntervals++; return global.setInterval(fn, ms); };
   win.clearInterval = (id) => global.clearInterval(id);
   win.requestAnimationFrame = () => 1;
   win.cancelAnimationFrame = () => {};
@@ -476,6 +476,36 @@ check('武装站点：onbeforeunload 既不触发也不设置 returnValue', () =
   return [n === 0 && ev.returnValue === true, 'hits ' + n + ' rv ' + ev.returnValue];
 });
 check('marker=0：hook 不改写 marker', () => [C.storage.getItem('__vs') === pack(BASE_CFG, false)]);
+
+console.log('-- 计时器兼容：前台原生 / 后台 Worker 失败回退 --');
+const F = build({ marker: pack(BASE_CFG, true) });
+F.doc.__hidden = false;
+let foregroundWorker = false;
+F.sandbox.Worker = class {
+  constructor() { foregroundWorker = true; this.onmessage = null; }
+  postMessage() {}
+};
+const foregroundId = F.win.setTimeout(() => {}, 25);
+check('页面可见时 setTimeout 走原生，不创建 Worker', () => [
+  F.calls.nativeTimeouts === 1 && !foregroundWorker,
+  'native=' + F.calls.nativeTimeouts + ' worker=' + foregroundWorker
+]);
+F.win.clearTimeout(foregroundId);
+
+const T = build({ marker: pack(BASE_CFG, true) });
+let brokenWorker = null;
+T.sandbox.Worker = class {
+  constructor() { brokenWorker = this; this.onmessage = null; this.onerror = null; this.terminated = false; }
+  postMessage() {}
+  terminate() { this.terminated = true; }
+};
+const fallbackId = T.win.setTimeout(() => {}, 25);
+brokenWorker.onerror({ preventDefault() {} });
+check('后台 Worker 被 CSP 拒绝后，等待中的任务转回原生计时器', () => [
+  T.calls.nativeTimeouts === 1 && brokenWorker.terminated,
+  'native=' + T.calls.nativeTimeouts + ' terminated=' + brokenWorker.terminated
+]);
+T.win.clearTimeout(fallbackId);
 
 console.log(`\n结果：通过 ${pass} 项，失败 ${fail} 项`);
 process.exit(fail ? 1 : 0);

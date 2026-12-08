@@ -15,7 +15,7 @@
     { key: 'shortcut',      name: 'F12 快捷键', desc: '解除 F12 / Ctrl+Shift+I 等按键封锁' },
     { key: 'hotkeys',       name: '按键监听拦截', desc: '拦掉页面在 document 捕获阶段监听 F5/F11/F12/Ctrl+R' },
     { key: 'blockEscape',   name: '吞掉 Escape', desc: '可选：页面拿不到 Escape 的默认阻止效果' },
-    { key: 'workerTimers',  name: '后台计时保活', desc: '用 Worker 计时，后台标签页不被节流（默认开）' },
+    { key: 'workerTimers',  name: '后台计时保活', desc: '仅后台用 Worker，前台保持原生；CSP 拒绝时自动回退' },
     { key: 'rafGuard',      name: '后台动画保活', desc: '切到后台时 rAF 继续跑，防“画面卡顿”判定' },
     { key: 'hud',           name: '状态灯', desc: '页面右下角显示一个小标记' },
     { key: 'pointerLock',   name: '指针锁定', desc: 'pointerLockElement 恒非空，锁定不会因切窗口丢失' },
