@@ -330,7 +330,7 @@ async function installViaFlag(cdp) {
         const n = li.querySelector('.name'), v = li.querySelector('.val');
         return (li.className === 'ok' ? 'PASS ' : 'FAIL ') + (n ? n.textContent : '') + (v ? '  [' + v.textContent + ']' : '');
       });
-    })`);
+    })()`);
 
     out.ok = true;
   } catch (e) {
