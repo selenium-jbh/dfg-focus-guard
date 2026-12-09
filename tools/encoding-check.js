@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
-const TEXT_EXT = new Set(['.js', '.json', '.md', '.html', '.css', '.txt', '.yml', '.yaml']);
+const TEXT_EXT = new Set(['.js', '.json', '.md', '.html', '.css', '.txt', '.yml', '.yaml', '.ps1']);
 const TEXT_NAME = new Set(['.gitattributes', '.gitignore', 'LICENSE']);
 const SKIP_DIR = new Set(['.git', 'node_modules']);
 
@@ -91,6 +91,12 @@ for (const f of files) {
   if (text) {
     if (text.includes('\uFFFD')) problems.push('含替换字符 U+FFFD');
     if (/\r\n/.test(text) && path.extname(f) === '.js') problems.push('JS 文件里出现 CRLF');
+    /* Windows PowerShell 5.1 把没有 BOM 的 .ps1 按 ANSI 解析：中文注释会被读成乱码，
+       严重时直接让脚本解析失败（tools/update.ps1 就踩过一次，版本号读不出来）。
+       所以 .ps1 一律只允许 ASCII。 */
+    if (path.extname(f) === '.ps1' && /[^\x00-\x7F]/.test(text)) {
+      problems.push('PowerShell 脚本必须纯 ASCII（PS 5.1 按 ANSI 解析 .ps1）');
+    }
     if (gbkEnc && looksDoubleEncoded(text, gbkEnc)) {
       problems.push('疑似 GBK 双重编码乱码（把中文按 GBK 读进去再存成了 UTF-8）');
     }
