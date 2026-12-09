@@ -1140,9 +1140,16 @@
   try {
     chanList(CH_S).forEach(function (name) {
       nativeAdd.call(doc, name, function (ev) {
-        var d = (ev && ev.detail) || {};
-        if (typeof d.s === 'string') { applyPacked(d.s); }
-        else { applyConfig(d.cfg, d.armed); }
+        /* Firefox：content script 派发的 detail 可能是扩展 compartment 的对象，
+           直接读属性会抛 “Permission denied”。这里统一 try/catch，并兼容字符串负载。 */
+        var s = '', nextCfg = null, nextArmed = null;
+        try {
+          var d = (ev && ev.detail) || {};
+          if (typeof d === 'string') { s = d; }
+          else { s = (typeof d.s === 'string') ? d.s : ''; nextCfg = d.cfg; nextArmed = d.armed; }
+        } catch (e0) {}
+        if (s) { applyPacked(s); }
+        else { applyConfig(nextCfg, nextArmed); }
       }, true);
     });
     chanList(CH_P).forEach(function (name) {

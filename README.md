@@ -107,6 +107,20 @@ chrome.exe --load-extension="C:\path\to\dfg-focus-guard"
 - 用这种方式启动时，如果 Chrome 已经在运行，参数不会生效，要先完全退出 Chrome
 - Chrome 137 起官方移除了 `--load-extension`，新版本请用方式 A（步骤见 [docs/install-without-flag.md](docs/install-without-flag.md)）
 
+### 方式 C：Firefox 128+（同一份源码，单独打包）
+
+Firefox 版不另写一套代码：`npm run build:firefox` 用 `tools/build-firefox.js` 从同一份
+`src/hook.js`、`src/agent.js`、`ui/popup.*` 生成 Firefox 专用 manifest，产物落在 `dist/`
+（产物目录里另带一份 `README.firefox.md`）：
+
+- `dist/firefox/` —— `about:debugging#/runtime/this-firefox` → **临时载入附加组件**，选中里面的 `manifest.json`
+- `dist/dfg-focus-guard-firefox.xpi` —— 提交 addons.mozilla.org 做 unlisted 签名，
+  或在 Developer Edition / Nightly（`xpinstall.signatures.required=false`）里直接安装
+
+`content_scripts.world: "MAIN"` 需要 Firefox 128+，manifest 已用 `strict_min_version` 拦住更低版本。
+`file://` 页面还要在 `about:addons` → 该扩展 → **权限** 里打开“访问文件网址”，再刷新页面。
+真机验证见下方“自测”一节的 `firefox-test.js`。
+
 ---
 
 ## 使用
@@ -190,6 +204,16 @@ node tools/make-test-ext.js . .dfg-test-ext 127.0.0.1:8123
 node tools/e2e.js --ext=.dfg-test-ext --url=http://127.0.0.1:8123/tests/detector.html
 ```
 
+Firefox 真机验证（Marionette，不需要 geckodriver；自己起服务器、一次性 profile、装扩展）：
+
+```bash
+npm run build:firefox     # 先生成 dist/firefox
+npm run test:firefox      # 临时安装 → 写站点开关 → 自测页 → 刷新 → 切标签页 → 读弹窗
+```
+
+它会走完“装扩展 → 写站点开关 → 打开自测页 → 刷新 → 读 15 项 → 切标签页再切回 → 读弹窗”的全流程，
+结束后自动删除临时 profile。`--ext` 也可以直接指向 xpi，顺带验证打包结构。
+
 ---
 
 ## 已知边界
@@ -211,7 +235,10 @@ node tools/e2e.js --ext=.dfg-test-ext --url=http://127.0.0.1:8123/tests/detector
 - **原生客户端**：只能在浏览器页面里生效，Electron/客户端不行
 - **跨域 iframe**：扩展对任意 http/https 站点都能注入，但需要你在那个域名上也打开开关
 - **真实指纹**：故意做时序测量（`debugger` 前后 `performance.now()` 差值）的页面无法完全掩盖
-- **`file://` 页面**：需要在扩展详情里额外打开“允许访问文件网址”（弹窗里另有 `file://` 自动启用开关）
+- **`file://` 页面**：需要在扩展详情里额外打开“允许访问文件网址”（弹窗里另有 `file://` 自动启用开关）。
+  Firefox 在 `about:addons` → 该扩展 → **权限** 里打开“访问文件网址”，授权后需刷新页面
+- **Firefox 的 `about:blank` 子帧**：Firefox 128 起才支持 `content_scripts.world: "MAIN"`；
+  更低版本不会加载（manifest 已用 `strict_min_version: "128.0"` 拦截）
 
 ---
 
@@ -231,6 +258,9 @@ tools/probe.js         CDP 真机探针（可对比原生基线）
 tools/install-test.js    CDP 真安装验证（Extensions.loadUnpacked，临时 profile）
 tools/e2e.js           CDP 端到端测试（真实 Chrome，< 137）
 tools/make-test-ext.js 生成“已启用某站点”的测试副本
+tools/build-chrome.js  打包 Chrome 版 zip（路径分隔符统一为 /）
+tools/build-firefox.js 生成 Firefox 版（manifest 转换 + 复制 + xpi 打包）
+tools/firefox-test.js  Firefox 真机验证（Marionette，一次性 profile）
 tools/pem-id.js        从 PEM 私钥算扩展 ID（打包 CRX 时用）
 ```
 

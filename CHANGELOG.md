@@ -1,5 +1,24 @@
 # 更新日志
 
+## 未发布：Firefox 版
+
+同一份 `src/` 现在能直接构建成 Firefox 扩展（`npm run build:firefox`），并配了真机验证脚本
+（`npm run test:firefox`）。Chrome 版的行为不变。
+
+- **Firefox manifest**：移除 `minimum_chrome_version`；加 `browser_specific_settings.gecko`
+  （id / `strict_min_version: "128.0"` / `data_collection_permissions` 声明）、`host_permissions`、
+  `action.default_icon`。`content_scripts` 的 `world: "MAIN"` 原样保留。
+- **跨 world 配置通道修复（Firefox）**：content script 派发的 `CustomEvent.detail` 属于扩展
+  compartment，页面（MAIN world）读 `detail.s` 会抛 `Permission denied to access property "s"`，
+  导致刷新后的异步配置下发失效。agent 现在先用 `cloneInto` 把 detail 克隆进页面 realm；
+  Chrome 没有 `cloneInto`，行为不变。hook 侧同时接受字符串负载并加了 try/catch 兜底。
+- **真机验证**：Firefox 162 headless + Marionette，扩展临时安装 → 写入站点开关 → 自测页
+  **15/15**；首次加载（只靠 CustomEvent 异步下发）同样 15/15；切到新标签页再切回后，
+  页面侧的 `visibilitychange` / `blur` 计数仍为 0；弹窗渲染 16 个开关、
+  `chrome.storage` / `chrome.tabs` 回调可用、开关改动能写回 storage。
+- **打包**：`tools/build-chrome.js` / `tools/build-firefox.js`，内置最小 ZIP 写入器；
+  Firefox 产物通过 `web-ext lint`（0 error）。
+
 ## 1.2.2
 
 修复远程终端“连接状态为绿色、终端区域却完全空白”的兼容性问题。

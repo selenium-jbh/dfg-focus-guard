@@ -4,6 +4,8 @@
 
 - Node.js ≥ 18（只用于跑测试，扩展本身不需要构建）
 - Chrome / Edge ≥ 111（`content_scripts[].world: "MAIN"` 需要 111+）
+- Firefox ≥ 128（同样为了 `content_scripts.world: "MAIN"`；`npm run test:firefox` 只用本机 Firefox +
+  Marionette，不需要 geckodriver）
 - 脚本输出是 UTF-8。**Windows PowerShell 5.1 / cmd 默认按 GBK 解码**，中文会显示成乱码（文件本身没问题）。先执行一次：
 
   ```powershell

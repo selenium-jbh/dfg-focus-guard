@@ -131,13 +131,20 @@
 
   function dispatchPacked(packed, token, known) {
     try {
+      /* Firefox：content script 里的对象属于扩展 compartment，页面（MAIN world）
+         读 ev.detail.s 会抛 “Permission denied to access property”。cloneInto 把
+         detail 克隆进页面 realm；Chrome 没有这个函数，照原样传对象。 */
+      var detail = { s: packed };
+      try {
+        if (typeof cloneInto === 'function') { detail = cloneInto(detail, document.defaultView); }
+      } catch (e0) {}
       var ev = new CustomEvent(known && token ? ('dv:' + token + ':s') : 'dv:s', {
-        detail: { s: packed }
+        detail: detail
       });
       document.dispatchEvent(ev);
       // 首次加载：hook 还不知道 token，两个通道都发一次
       if (!known && token) {
-        document.dispatchEvent(new CustomEvent('dv:' + token + ':s', { detail: { s: packed } }));
+        document.dispatchEvent(new CustomEvent('dv:' + token + ':s', { detail: detail }));
       }
     } catch (e) {}
   }

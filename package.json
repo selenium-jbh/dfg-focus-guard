@@ -5,14 +5,17 @@
   "description": "A Manifest V3 extension that makes pages believe the tab is visible, focused and still in fullscreen.",
   "license": "MIT",
   "scripts": {
-    "check": "node --check src/hook.js && node --check src/agent.js && node --check ui/popup.js && node --check tools/config-sync.js && node --check tools/encoding-check.js && node tools/config-sync.js && node tools/encoding-check.js",
+    "check": "node --check src/hook.js && node --check src/agent.js && node --check ui/popup.js && node --check tools/config-sync.js && node --check tools/encoding-check.js && node --check tools/build-chrome.js && node --check tools/build-firefox.js && node --check tools/firefox-test.js && node tools/config-sync.js && node tools/encoding-check.js",
     "test": "node tools/hook-smoke.js",
     "verify": "node tools/probe.js --hook=src/hook.js --withagent=1",
     "verify:native": "node tools/probe.js --nohook=1",
     "install-test": "node tools/install-test.js",
     "serve": "python -m http.server 8123 --bind 127.0.0.1",
     "test:e2e": "node tools/e2e.js --ext=. --url=http://127.0.0.1:8123/tests/detector.html",
-    "test:e2e:site": "node tools/make-test-ext.js . .dfg-test-ext 127.0.0.1:8123 && node tools/e2e.js --ext=.dfg-test-ext --url=http://127.0.0.1:8123/tests/detector.html"
+    "test:e2e:site": "node tools/make-test-ext.js . .dfg-test-ext 127.0.0.1:8123 && node tools/e2e.js --ext=.dfg-test-ext --url=http://127.0.0.1:8123/tests/detector.html",
+    "build:chrome": "node tools/build-chrome.js",
+    "build:firefox": "node tools/build-firefox.js",
+    "test:firefox": "node tools/firefox-test.js --ext=dist/firefox"
   },
   "engines": {
     "node": ">=18"
