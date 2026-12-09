@@ -94,3 +94,14 @@ footer { padding: 8px 14px 14px; border-top: 1px solid var(--line); }
 .btn:active { transform: translateY(1px); }
 
 .hint { margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+
+.ver {
+  margin: 8px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+.ver a { color: #7fb2ff; text-decoration: none; }
+.ver a:hover { text-decoration: underline; }

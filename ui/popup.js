@@ -34,6 +34,19 @@
 
   function $(id) { return document.getElementById(id); }
 
+  /* 弹窗底部：显示当前版本 + 指向 Releases 页的“检查更新”。
+     侧载扩展不会自动更新，这里只做提示，不联网查询。 */
+  var REPO = 'selenium-jbh/dfg-focus-guard';
+
+  function renderVersion() {
+    try {
+      var el = $('ver');
+      if (el) { el.textContent = 'v' + chrome.runtime.getManifest().version; }
+      var a = $('check-update');
+      if (a) { a.href = 'https://github.com/' + REPO + '/releases'; }
+    } catch (e) {}
+  }
+
   function hostOf(url) {
     try {
       var u = new URL(url);
@@ -156,6 +169,7 @@
   }
 
   function boot() {
+    renderVersion();
     chrome.storage.local.get(null, function (s) {
       store = normalize(s || {});
 

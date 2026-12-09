@@ -139,6 +139,51 @@ npm run build:firefox  # 生成 dist/firefox/ 与 dist/*.xpi
 
 ---
 
+## 更新（侧载扩展不会自动更新）
+
+这一点要先讲清楚：**「加载已解压的扩展程序」装进去的扩展，Chrome/Edge 永远不会自动升级**，
+`--load-extension` 同理。浏览器只在扩展商店或带 `update_url` 的自托管 CRX 上才做自动更新。
+所以「有新版本」这件事必须靠外部渠道知道。
+
+### 怎么知道有新版本
+
+| 渠道 | 做法 | 适合 |
+|---|---|---|
+| 弹窗版本号 | 点插件图标，底部显示 `v1.3.1`，旁边「检查更新」直接打开 Releases 页 | 想知道自己装的是哪版 |
+| GitHub Watch | 仓库页 **Watch → Custom → Releases**，之后每个 Release 会发邮件 | 想被通知（推荐给同学） |
+| 更新脚本 | `tools/update.ps1 -CheckOnly`，会打印「已装版本 / 最新版本」 | Windows，想一条命令查 |
+
+### 怎么升级
+
+**手动（所有平台）**
+
+1. 打开 [Releases](https://github.com/selenium-jbh/dfg-focus-guard/releases)，下载最新的
+   `dfg-focus-guard-chrome.zip`（Firefox 用 `.xpi`）
+2. 解压，**整体覆盖**原来那个目录（`chrome://extensions` 里能看到扩展的“来源”路径）
+3. 回到 `chrome://extensions`，点该扩展卡片上的 **刷新** 图标；用 `--load-extension` 启动的，重启 Chrome
+4. 站点开关和模块设置保存在 `chrome.storage` 里，**不会丢**；`sessionStorage` 里的标记会重新生成
+
+**一键（Windows）**
+
+```powershell
+# 在仓库目录里
+powershell -ExecutionPolicy Bypass -File tools\update.ps1            # 检查 + 安装
+powershell -ExecutionPolicy Bypass -File tools\update.ps1 -CheckOnly # 只检查
+powershell -ExecutionPolicy Bypass -File tools\update.ps1 -Dest "D:\somewhere\guard-ext"  # 装在别处
+```
+
+脚本会比对 `manifest.json` 里的版本与最新 Release，下载 zip、替换目录、把旧版备份成 `<目录>.bak`，
+最后提示你去点刷新。**不联网做任何上报**，只读 GitHub 的 Releases API。
+
+### Firefox 的更新是另一套
+
+- `about:debugging` 临时载入：Firefox 一关就没了，每次重开都要重新载入（不存在“升级”，只有“重新装”）
+- 走 [AMO unlisted 签名](https://addons.mozilla.org/developers/) 的 xpi：**AMO 会做自动更新**，
+  这是唯一真正“自动升级”的路径，同学装一次就不用再管
+
+
+---
+
 ## 使用
 
 1. 打开目标站点，点一次工具栏图标（Chrome 会就此授予该标签的访问权限）
