@@ -70,6 +70,29 @@
   var STATS = {};
 
   /* ============================ 1. 同步配置（零时差武装） ============================ */
+  /* 首次加载时，marker 是 agent 在 hook 启动之后才写进 sessionStorage 的，
+     启动阶段的扫描看不到它；页面脚本随后就能枚举到一个 k<8hex> 的可疑键，
+     既没被 hideMarker 隐藏，也躲不过 Object.keys/遍历。
+     收到配置后再认领一次，把它一并隐藏。 */
+  var NATIVE_STORAGE = (function () {
+    try { return { key: Storage.prototype.key, get: Storage.prototype.getItem }; } catch (e) { return null; }
+  })();
+
+  function adoptMarker() {
+    if (MARKER_KEY || !NATIVE_STORAGE) { return; }
+    try {
+      var s = sessionStorage;
+      for (var i = 0, n = s.length; i < n; i++) {
+        var k = null;
+        try { k = NATIVE_STORAGE.key.call(s, i); } catch (e1) { k = null; }
+        if (!k || !/^k[0-9a-f]{8}$/.test(k)) { continue; }
+        var v = null;
+        try { v = NATIVE_STORAGE.get.call(s, k); } catch (e2) { v = null; }
+        if (decodeMarker(v)) { MARKER_KEY = k; return; }
+      }
+    } catch (e3) {}
+  }
+
   function decodeMarker(raw) {
     if (typeof raw !== 'string' || !raw) { return null; }
     var bar = raw.indexOf('|');
@@ -1088,7 +1111,7 @@
     if (typeof armed === 'boolean') { ARMED = armed; }
     else { ARMED = !!cfg.arming; }
 
-    if (ARMED) { hideMarker(); }
+    if (ARMED) { adoptMarker(); hideMarker(); }
     if (ARMED && cfg.workerTimers) { installWorkerTimers(); }
     if (cfg.rafGuard) { installRafGuard(); }
     syncApi();
@@ -1121,7 +1144,7 @@
       if (Object.prototype.hasOwnProperty.call(cfg, k)) { cfg[k] = !!m.cfg[k]; }
     }
     if (m.token) { TOKEN = m.token; }
-    if (ARMED) { hideMarker(); }
+    if (ARMED) { adoptMarker(); hideMarker(); }
     if (ARMED && cfg.workerTimers) { installWorkerTimers(); }
     if (cfg.rafGuard) { installRafGuard(); }
     syncApi();
