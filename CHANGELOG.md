@@ -1,23 +1,48 @@
 # 更新日志
 
-## 未发布：Firefox 版
+## 1.3.0
 
-同一份 `src/` 现在能直接构建成 Firefox 扩展（`npm run build:firefox`），并配了真机验证脚本
-（`npm run test:firefox`）。Chrome 版的行为不变。
+这一版加上 Firefox 支持，并修掉三处实测发现的问题。`src/` 仍是同一份，浏览器差异只在 manifest。
 
+### 修复
+
+- **首次加载时 marker 键对页面可见**：新标签第一次加载时，marker 由 agent 在 hook 启动之后写入，
+  启动扫描看不到它，页面于是能枚举到一个 `k<8hex>` 的可疑键（既没被 `hideMarker()` 隐藏，
+  也躲不过 `key()` / `length` 遍历）。现在收到配置后会重新认领该键再隐藏。
+  实测：新标签首次加载后页面枚举 `sessionStorage` 结果为空。
+- **配置通道读不到负载时会误武装**：Firefox 里 `detail` 读取失败（权限拒绝 / `cloneInto` 失败）时，
+  原逻辑会落到 `applyConfig(null, null)`，内部按 `cfg.arming` 直接置为武装，
+  等于给用户没启用的站点开启保护。现在只有真正读到负载才应用。
+- **火狐测试漏了假全屏**：`firefox-test.js` 之前只跑页面自测项，假全屏两项恒为“未请求，跳过”。
+  已补上点击请求 / 退出全屏、`:fullscreen` 一致性、退出后仍视为全屏三项断言。
+
+### Firefox 支持
+
+- 同一份 `src/` 可直接构建成 Firefox 扩展（`npm run build:firefox`），
+  并用 `npm run test:firefox` 走 Marionette 真机验证（不需要 geckodriver）。
 - **Firefox manifest**：移除 `minimum_chrome_version`；加 `browser_specific_settings.gecko`
   （id / `strict_min_version: "128.0"` / `data_collection_permissions` 声明）、`host_permissions`、
   `action.default_icon`。`content_scripts` 的 `world: "MAIN"` 原样保留。
 - **跨 world 配置通道修复（Firefox）**：content script 派发的 `CustomEvent.detail` 属于扩展
   compartment，页面（MAIN world）读 `detail.s` 会抛 `Permission denied to access property "s"`，
   导致刷新后的异步配置下发失效。agent 现在先用 `cloneInto` 把 detail 克隆进页面 realm；
-  Chrome 没有 `cloneInto`，行为不变。hook 侧同时接受字符串负载并加了 try/catch 兜底。
-- **真机验证**：Firefox 162 headless + Marionette，扩展临时安装 → 写入站点开关 → 自测页
+  Chrome 没有 `cloneInto`，行为不变。
+- **真机验证**：Firefox 161 headless + Marionette，扩展临时安装 → 写入站点开关 → 自测页
   **15/15**；首次加载（只靠 CustomEvent 异步下发）同样 15/15；切到新标签页再切回后，
   页面侧的 `visibilitychange` / `blur` 计数仍为 0；弹窗渲染 16 个开关、
-  `chrome.storage` / `chrome.tabs` 回调可用、开关改动能写回 storage。
-- **打包**：`tools/build-chrome.js` / `tools/build-firefox.js`，内置最小 ZIP 写入器；
+  `chrome.storage` / `chrome.tabs` 回调可用、开关改动能写回 storage；假全屏链路通过。
+- **打包**：`tools/build-chrome.js`（默认只打运行时文件，`--with-dev=1` 才带 tests/tools）与
+  `tools/build-firefox.js`（生成目录 + xpi），两者共用内置最小 ZIP 写入器；
   Firefox 产物通过 `web-ext lint`（0 error）。
+
+### 已知限制
+
+- `about:debugging` 的临时载入在 Firefox 重启后失效；长期使用需要签名 xpi，
+  或 Developer Edition + `xpinstall.signatures.required = false`。
+- 隐私窗口需要用户在 `about:addons` → 权限里自行允许，否则隐身窗口内不注入。
+- `strict_min_version: 128` 搭配 `data_collection_permissions` 会产生 2 条 web-ext warning
+  （该字段 Firefox 140 才引入）；要消掉就 `--min-firefox=140.0` 重新构建。
+
 
 ## 1.2.2
 

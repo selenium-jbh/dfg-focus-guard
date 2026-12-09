@@ -121,6 +121,22 @@ Firefox 版不另写一套代码：`npm run build:firefox` 用 `tools/build-fire
 `file://` 页面还要在 `about:addons` → 该扩展 → **权限** 里打开“访问文件网址”，再刷新页面。
 真机验证见下方“自测”一节的 `firefox-test.js`。
 
+Firefox 特有的三个注意点：
+
+- **临时载入重启即失效**：`about:debugging` 里载入的扩展在 Firefox 关闭后消失，每次都要重新载入。
+  长期用请走 xpi 签名（AMO unlisted 免费）或 Developer Edition 关掉签名校验。
+- **隐私窗口**：默认不注入。需要在 `about:addons` → 该扩展 → **详情** 里勾选“在隐私窗口中运行”。
+- **`strict_min_version: 128`** 搭配 `data_collection_permissions` 会让 `web-ext lint` 出 2 条 warning
+  （该字段 Firefox 140 才引入），不是错误；要消掉就 `node tools/build-firefox.js --min-firefox=140.0`。
+
+两个浏览器共用一套源码，打包也共用一套工具：
+
+```bash
+npm run build          # = build:chrome + build:firefox
+npm run build:chrome   # 默认只打运行时文件；--with-dev=1 连 tests/tools 一起打
+npm run build:firefox  # 生成 dist/firefox/ 与 dist/*.xpi
+```
+
 ---
 
 ## 使用

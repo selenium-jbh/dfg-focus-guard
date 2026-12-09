@@ -1,12 +1,13 @@
 /* 打包 Chrome 版：把当前源码收成一个干净的 zip（路径分隔符统一为 /）。
  *
- * 和 build-firefox.js 的区别：Chrome 版不需要改 manifest，只是把目录里该发的东西打进去。
- * 默认包含运行时文件 + tests + tools（和 1.2.2 发行包的构成一致），跳过 .git、
- * node_modules、dist、临时 profile 之类的垃圾。
+ * 和 build-firefox.js 的区别：Chrome 版不需要改 manifest，只是把该发的东西打进去。
+ * 默认只打运行时文件（与 Release 里的包一致）；`--with-dev=1` 会把 tests/ tools/ 一起带上，
+ * 方便解压后直接跑自测。两种情况都跳过 .git、node_modules、dist、临时 profile。
  *
  * 用法：
  *   node tools/build-chrome.js
- *   node tools/build-chrome.js --out=../dfg-focus-guard-1.2.2-chrome.zip
+ *   node tools/build-chrome.js --out=../dfg-focus-guard-1.3.0-chrome.zip
+ *   node tools/build-chrome.js --with-dev=1
  */
 'use strict';
 
@@ -131,6 +132,15 @@ function writeZip(files, zipPath) {
 }
 
 /* ---------------------------- 主流程 ---------------------------- */
+/* 默认只打“运行时文件”，与 GitHub Release 里的包保持一致；
+   要把 tests/ tools/ 一起打进去，用 --with-dev=1。 */
+const RUNTIME = [
+  'manifest.json', 'README.md', 'README.en.md', 'LICENSE', 'CHANGELOG.md',
+  'src/hook.js', 'src/agent.js',
+  'ui/popup.html', 'ui/popup.css', 'ui/popup.js',
+  'icons/16.png', 'icons/32.png', 'icons/48.png', 'icons/128.png'
+];
+
 function main() {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
   if (manifest.manifest_version !== 3) { throw new Error('manifest_version 不是 3'); }
@@ -138,7 +148,15 @@ function main() {
     throw new Error('这是 Firefox 版 manifest，Chrome 包应当用仓库根目录的 manifest.json');
   }
 
-  const files = walk(ROOT, '', []);
+  const withDev = argv['with-dev'] === '1';
+  const files = withDev
+    ? walk(ROOT, '', [])
+    : RUNTIME.map((rel) => {
+      const abs = path.join(ROOT, rel);
+      if (!fs.existsSync(abs)) { throw new Error('缺少 ' + rel); }
+      return { abs, rel, size: fs.statSync(abs).size };
+    });
+
   const must = ['manifest.json', 'src/hook.js', 'src/agent.js', 'ui/popup.html', 'ui/popup.js', 'ui/popup.css'];
   for (const m of must) {
     if (!files.some((f) => f.rel === m)) throw new Error('缺少 ' + m);
@@ -148,7 +166,7 @@ function main() {
   const bytes = fs.statSync(OUT).size;
 
   log('== 打包 Chrome 版 ==');
-  log('  \u2713 ' + files.length + ' 个文件，' + bytes + ' 字节');
+  log('  \u2713 ' + files.length + ' 个文件，' + bytes + ' 字节' + (withDev ? '（含 tests/tools）' : '（仅运行时）'));
   log('  \u2713 manifest ' + manifest.version + '（MV' + manifest.manifest_version + '）');
   log('  \u2713 输出: ' + OUT);
   log('\n用法：解压后 chrome://extensions → 开发者模式 → 加载已解压的扩展程序');
