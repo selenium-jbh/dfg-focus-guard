@@ -311,6 +311,38 @@ async function main() {
     const total = (report.items || []).length;
     check('自测页通过项', passed === total && total > 0, passed + '/' + total);
 
+    /* 假全屏：点页面自己的“请求全屏”按钮。Firefox 原生 requestFullscreen 需要用户手势，
+       被接管后应当直接成功并把状态置为“已全屏”——这一步 Chrome 版测过，Firefox 版之前漏了。 */
+    await m.command('WebDriver:ExecuteScript', {
+      script: 'var b = document.getElementById("btn-fs"); if (b) { b.click(); } return true;',
+      args: [], scriptTimeout: 20000
+    });
+    await sleep(700);
+    const fs1 = m.unwrap(await m.command('WebDriver:ExecuteScript', {
+      script: 'return { el: String(document.fullscreenElement), sel: !!document.querySelector(":fullscreen"),' +
+        ' m: document.documentElement.matches(":fullscreen"),' +
+        ' score: (document.getElementById("score") || {}).textContent };',
+      args: [], scriptTimeout: 20000
+    }));
+    check('假全屏：requestFullscreen 已被接管（元素非空）',
+      !!fs1 && !!fs1.el && fs1.el !== 'null', JSON.stringify(fs1));
+    check(':fullscreen 与 fullscreenElement 自洽',
+      !!fs1 && fs1.sel === true && fs1.m === true, JSON.stringify(fs1));
+
+    await m.command('WebDriver:ExecuteScript', {
+      script: 'var b = document.getElementById("btn-exit"); if (b) { b.click(); } return true;',
+      args: [], scriptTimeout: 20000
+    });
+    await sleep(600);
+    const fs2 = m.unwrap(await m.command('WebDriver:ExecuteScript', {
+      script: 'return { el: String(document.fullscreenElement), sel: !!document.querySelector(":fullscreen") };',
+      args: [], scriptTimeout: 20000
+    }));
+    check('exitFullscreen 之后页面仍认为在全屏',
+      !!fs2 && !!fs2.el && fs2.el !== 'null', JSON.stringify(fs2));
+    const afterFs = await readReport();
+    check('全屏操作后自测页仍是满分', afterFs.score === report.score, afterFs.score + ' vs ' + report.score);
+
     /* 定向断言：最容易在 Firefox 上出问题的几项 */
     const hasIn = (rep, needle) => (rep.items || []).some((i) => i.ok && i.text.indexOf(needle) >= 0);
     const has = (needle) => hasIn(report, needle);

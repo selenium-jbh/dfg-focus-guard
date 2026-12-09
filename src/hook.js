@@ -1149,7 +1149,10 @@
           else { s = (typeof d.s === 'string') ? d.s : ''; nextCfg = d.cfg; nextArmed = d.armed; }
         } catch (e0) {}
         if (s) { applyPacked(s); }
-        else { applyConfig(nextCfg, nextArmed); }
+        /* 只有真正读到负载才应用：detail 读不出来时（Firefox 权限拒绝等）
+           不能落到 applyConfig(null,null) —— 那会按 cfg.arming 直接把站点武装，
+           等于给用户没启用的站点开启了保护。 */
+        else if (nextCfg || typeof nextArmed === 'boolean') { applyConfig(nextCfg, nextArmed); }
       }, true);
     });
     chanList(CH_P).forEach(function (name) {
