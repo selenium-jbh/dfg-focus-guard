@@ -62,6 +62,11 @@ function buildManifest() {
 
   /* 需要 MAIN world 的那一条要显式声明 Firefox 版本；这里只做自检，不改内容 */
   const cs = ff.content_scripts || [];
+
+  /* Firefox 不支持 match_origin_as_fallback（blob:/data: 子帧）；删掉避免 lint 报未知键。
+     about:blank / srcdoc 仍由 match_about_blank 覆盖。 */
+  for (const c of cs) { delete c.match_origin_as_fallback; }
+
   const main = cs.find((c) => String(c.world || '').toUpperCase() === 'MAIN');
   if (!main) { fail('content_scripts 里找不到 world: MAIN 的 hook'); }
   if (!cs.every((c) => c.run_at === 'document_start')) { fail('有 content script 不在 document_start'); }
@@ -105,7 +110,7 @@ function writeReadme(manifest) {
 3. 打开目标站点 → 点工具栏图标 → 打开 **本站启用** → 刷新页面
 
 ### 打包成 xpi
-仓库根目录已生成 \`dfg-focus-guard-${manifest.version}-firefox.xpi\`。
+构建产物位于 \`dist/dfg-focus-guard-firefox.xpi\`（可用 \`--xpi=<路径>\` 改名/改目录）。
 正式版 Firefox 只接受签名过的 xpi：把 xpi 提交到 addons.mozilla.org 做 unlisted 签名，
 或使用 Firefox Developer Edition / Nightly 并设置
 \`about:config\` → \`xpinstall.signatures.required = false\`。
@@ -130,9 +135,9 @@ function writeReadme(manifest) {
 
 \`\`\`bash
 node tools/config-sync.js                                   # 三处模块键名/默认值一致性
-node tools/hook-smoke.js                                    # Node 假 DOM 单测（49 项）
-node tools/firefox-test.js --ext=../dfg-focus-guard-${manifest.version}-firefox
-npx web-ext lint --source-dir ../dfg-focus-guard-${manifest.version}-firefox
+node tools/hook-smoke.js                                    # Node 假 DOM 单测（64 项）
+node tools/firefox-test.js --ext=dist/firefox
+npx web-ext lint --source-dir dist/firefox
 \`\`\`
 
 \`firefox-test.js\` 只用本机 Firefox + Marionette（不需要 geckodriver），临时 profile 用完即删。

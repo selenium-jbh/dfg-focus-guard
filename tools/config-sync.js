@@ -42,6 +42,10 @@ const hookDefaults = {};
   hookDefaults[m[1]] = m[2] === 'true';
 });
 
+/* agent: var KEYS = [...]（真正用于位图打包的数组） */
+const agentKeysSrc = block(agent, 'var KEYS = [');
+const agentKeys = (agentKeysSrc.match(/'([a-zA-Z]+)'/g) || []).map((s) => s.slice(1, -1));
+
 /* agent: var DEFAULT_CFG = {...} */
 const agentCfgSrc = block(agent, 'var DEFAULT_CFG = {');
 const agentCfg = {};
@@ -64,6 +68,8 @@ console.log('== 模块键名与顺序 ==');
 const sameOrder = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
 if (sameOrder(hookKeys, agentOrder)) ok('hook.KEYS == agent.DEFAULT_CFG', hookKeys.length + ' 项');
 else no('hook.KEYS != agent.DEFAULT_CFG', hookKeys.join(',') + ' vs ' + agentOrder.join(','));
+if (sameOrder(hookKeys, agentKeys)) ok('hook.KEYS == agent.KEYS（位图打包顺序）', agentKeys.length + ' 项');
+else no('hook.KEYS != agent.KEYS（位图打包顺序）', hookKeys.join(',') + ' vs ' + agentKeys.join(','));
 if (sameOrder(hookKeys, popupKeys)) ok('hook.KEYS == popup.MODULES', popupKeys.length + ' 项');
 else no('hook.KEYS != popup.MODULES', hookKeys.join(',') + ' vs ' + popupKeys.join(','));
 
@@ -98,6 +104,8 @@ if (cs.every((c) => c.run_at === 'document_start')) ok('所有 content script �
 else no('有 content script 不在 document_start');
 if (cs.some((c) => c.match_about_blank)) ok('about:blank / srcdoc 子帧已覆盖（match_about_blank）');
 else no('about:blank 子帧没覆盖');
+if (main && main.match_origin_as_fallback) ok('blob:/data: 子帧已覆盖（match_origin_as_fallback）');
+else no('blob:/data: 子帧没覆盖（缺 match_origin_as_fallback）');
 
 console.log(bad ? '\n结果：' + bad + ' 项不一致' : '\n结果：全部一致');
 process.exit(bad ? 1 : 0);

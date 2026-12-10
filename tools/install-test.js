@@ -16,8 +16,10 @@
 
 const http = require('node:http');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
+const findChrome = require('./chrome-path.js');
 
 const ROOT = path.join(__dirname, '..');
 const argv = {};
@@ -31,8 +33,7 @@ const PORT = Number(argv.port || 8137);
 const CDP_PORT = Number(argv.cdp || 9471);
 const KEEP = argv.keep === '1';
 const FORCE_FLAG = argv['force-flag'] === '1';
-const CHROME = argv.chrome || process.env.DFG_CHROME ||
-  path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe');
+const CHROME = argv.chrome || findChrome();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -43,9 +44,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function serve() {
   const srv = http.createServer((req, res) => {
-    const url = decodeURIComponent((req.url || '/').split('?')[0]);
-    const file = path.join(ROOT, url === '/' ? '/tests/detector.html' : url);
-    if (!file.startsWith(ROOT)) { res.writeHead(403).end(); return; }
+    let url = '/';
+    try { url = decodeURIComponent((req.url || '/').split('?')[0]); } catch (e) { res.writeHead(400).end(); return; }
+    const rel = url === '/' ? '/tests/detector.html' : url;
+    const file = path.resolve(ROOT, '.' + rel);
+    const rootAbs = path.resolve(ROOT);
+    if (file !== rootAbs && !file.startsWith(rootAbs + path.sep)) { res.writeHead(403).end(); return; }
     fs.readFile(file, (err, buf) => {
       if (err) { res.writeHead(404).end('404'); return; }
       res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
@@ -194,7 +198,7 @@ async function installViaFlag(cdp) {
 
 (async () => {
   const srv = await serve();
-  const profile = path.join(path.dirname(ROOT), '.chrome-install-profile-' + Date.now());
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dfg-install-'));
   fs.rmSync(profile, { recursive: true, force: true });
 
   const out = { ext: EXT, chrome: CHROME, profile, browser: null };
@@ -271,7 +275,7 @@ async function installViaFlag(cdp) {
       if (st && st.r === 'complete' && st.h === url) break;
       await sleep(150);
     }
-    await sleep(500);
+    await sleep(900);
     await cdp.send('Page.reload', {}, page.sessionId);
     await sleep(1800);
 

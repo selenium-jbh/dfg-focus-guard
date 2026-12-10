@@ -53,20 +53,25 @@ only while the page is natively hidden and automatically falls back to native ti
 - **`isTrusted` is read through a Proxy.** It is `[LegacyUnforgeable]` in Chrome/Firefox, so the
   prototype cannot be patched; the handler simply receives a Proxy that reports `true` while
   `instanceof`, `type`, `target` and `preventDefault()` keep working.
-- **Native-looking replacements.** `name`, `length` and `toString()` of every replaced accessor or
-  method match the browser's own values.
-- **Nothing left behind.** No `window.__DFG_HOOK__` (unless the debug module is on), no `data-dfg`
-  attribute, no odd globals. The sync config marker lives under a randomly named `sessionStorage`
-  key and is hidden from `getItem` / `key()` / `length`.
+- **Native-looking replacements.** Every replaced accessor or method is a `Proxy` over the real
+  native function: `name`, `length` and `toString()` match, it has **no `prototype`**, cannot be
+  `new`-ed, and a cross-realm `Function.prototype.toString` returns `[native code]` instead of the
+  hook source. `Object.getOwnPropertyDescriptor(event, 'isTrusted')` now forwards instead of throwing.
+- **Nothing left behind on unarmed sites.** The hook returns before installing any patch unless the
+  per-site marker says "armed". No `window.__DFG_HOOK__` (unless the debug module is on), no `data-dfg`
+  attribute, no odd globals. The marker lives under a random key in the origin's `localStorage`
+  (shared by tabs) and is hidden from `getItem` / `key()` / `length`; `Object.keys` and direct
+  `storage[key]` access can still see it (documented limit). Config events (`dv:s`) are only sent
+  when an already-armed page's config actually changes — not on normal loads.
 
 ## Tests
 
 ```bash
 npm run check          # syntax + module-table/version consistency
-npm test               # 49 assertions against a fake DOM
+npm test               # 64 assertions against a fake DOM
 npm run verify         # real Chrome probe (hook + agent), prints what the page can see
 npm run verify:native  # same probe with no injection, as a native baseline
-npm run serve          # http://127.0.0.1:8123/tests/detector.html (15 checks)
+npm run serve          # http://127.0.0.1:8123/tests/detector.html (17 checks)
 ```
 
 ## Limits
@@ -74,6 +79,18 @@ npm run serve          # http://127.0.0.1:8123/tests/detector.html (15 checks)
 - Server-side analysis, camera/mic/screen-share, native clients, cross-origin iframes you have not
   enabled, and deliberate timing measurements are out of scope — this only shapes what the page's own
   JavaScript can observe.
+- The marker is page-readable through `Object.keys` / `storage[key]` (the value is the armed flag plus
+  the 16-bit module map), and a page that knows the format can plant a marker-shaped value; on the next
+  load the hook may arm briefly until the agent writes a `0` marker. Avoiding that requires injecting
+  the config from the extension side (service worker + `chrome.scripting`).
+- On an enabled site the page can listen for `dv:s` events when the popup changes modules or disables
+  the site; normal page loads do not broadcast config.
+- Cross-realm `toString` of a Proxy-wrapped native function returns `function () { [native code] }`
+  (no source, but no function name either). `descriptor.get.call(event)` still reads `isTrusted === false`.
+- Firefox does not support `match_origin_as_fallback`, so same-origin `blob:` / `data:` frames can
+  still observe the real visibility state there; Chrome covers them.
+- The first load after enabling a site is unprotected until the popup auto-reloads it; a site opened
+  directly without a previously written marker needs one manual reload.
 - Prototype introspection still wins eventually: a page can diff `Object.getOwnPropertyNames` and
   function identity against a clean iframe. That is the ceiling of any main-world injection.
 - Pure-CSS `:fullscreen` rules will not apply, because the real browser fullscreen state never

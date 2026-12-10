@@ -2,7 +2,7 @@
    再打开 tests/probe.html 记录“页面能看到什么”。用于对比 v1.1 / v2 的检测面。
 
    用法：
-     node tools/probe.js --hook=src/hook.js                    # 新协议 marker __vs
+     node tools/probe.js --hook=src/hook.js                    # 兼容旧 key：hook 按值形状认领 marker
      node tools/probe.js --hook=old/hook.js --legacy=1          # 老协议 marker __dfh=on
      node tools/probe.js --nohook=1                             # 原生基线（不注入任何东西）
      可选：--headless=1  --port=9411  --cdp=9444  --bits=1111111111011010
@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const findChrome = require('./chrome-path.js');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -43,9 +44,12 @@ function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 function serve() {
   const srv = http.createServer((req, res) => {
-    const url = decodeURIComponent((req.url || '/').split('?')[0]);
-    const file = path.join(ROOT, url === '/' ? '/tests/probe.html' : url);
-    if (!file.startsWith(ROOT)) { res.writeHead(403).end(); return; }
+    let url = '/';
+    try { url = decodeURIComponent((req.url || '/').split('?')[0]); } catch (e) { res.writeHead(400).end(); return; }
+    const rel = url === '/' ? '/tests/probe.html' : url;
+    const file = path.resolve(ROOT, '.' + rel);
+    const rootAbs = path.resolve(ROOT);
+    if (file !== rootAbs && !file.startsWith(rootAbs + path.sep)) { res.writeHead(403).end(); return; }
     fs.readFile(file, (err, buf) => {
       if (err) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('404'); return; }
       res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
@@ -114,8 +118,7 @@ async function evalJs(cdp, sessionId, expression) {
   return r.result.value;
 }
 
-const CHROME = process.env.DFG_CHROME ||
-  path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe');
+const CHROME = findChrome();
 
 (async () => {
   const srv = await serve();

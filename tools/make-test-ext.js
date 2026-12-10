@@ -43,7 +43,8 @@ function patch(rel, from, to) {
 // agent 侧：把测试站点设为默认启用，并打开调试接口（e2e 要读 __DFG_HOOK__.state()）
 patch('src/agent.js', 'var DEFAULT_SITES = {};', `var DEFAULT_SITES = { '${host}': true };`);
 patch('src/agent.js', 'exposeApi: false', 'exposeApi: true');
-// hook 侧：测试副本默认武装（真实版本依赖 agent 写入的 marker / 事件通道）
+// hook 侧：测试副本默认武装（真实版本依赖 agent 写入的 marker）
 patch('src/hook.js', 'var ARMED = false;', 'var ARMED = true;');
+patch('src/hook.js', 'exposeApi: false', 'exposeApi: true');
 
 console.log('完成:', dst);

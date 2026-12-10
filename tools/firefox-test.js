@@ -64,9 +64,12 @@ function findFirefox() {
 /* ------------------------------- 静态服务器 ------------------------------- */
 function serve() {
   const srv = http.createServer((req, res) => {
-    const url = decodeURIComponent((req.url || '/').split('?')[0]);
-    const file = path.join(ROOT, url === '/' ? '/tests/detector.html' : url);
-    if (!path.resolve(file).startsWith(path.resolve(ROOT))) { res.writeHead(403).end(); return; }
+    let url = '/';
+    try { url = decodeURIComponent((req.url || '/').split('?')[0]); } catch (e) { res.writeHead(400).end(); return; }
+    const rel = url === '/' ? '/tests/detector.html' : url;
+    const file = path.resolve(ROOT, '.' + rel);
+    const rootAbs = path.resolve(ROOT);
+    if (file !== rootAbs && !file.startsWith(rootAbs + path.sep)) { res.writeHead(403).end(); return; }
     fs.readFile(file, (err, buf) => {
       if (err) { res.writeHead(404).end('404'); return; }
       res.writeHead(200, {
@@ -230,7 +233,7 @@ async function main() {
     else { failed++; console.log('  \u2717 ' + name + (detail ? '  [' + detail + ']' : '')); }
   };
 
-  /* 自测页的 15 项检查是页面自己算的（页面 realm），从 Marionette 的 content 沙箱
+  /* 自测页的 17 项检查是页面自己算的（页面 realm），从 Marionette 的 content 沙箱
      直接读 document.hidden 会被 Xray 绕过，所以只读页面渲染出来的结果。 */
   const readReport = async () => m.unwrap(await m.command('WebDriver:ExecuteScript', {
     script: 'var out = { score: "", verdict: "", items: [], hidden: null, vis: null };' +
@@ -288,14 +291,21 @@ async function main() {
     }));
     check('写入“本站启用”配置', wrote && wrote.ok, JSON.stringify(wrote));
 
-    /* 第一次加载：agent 用 CustomEvent 异步下发配置（Firefox 里靠 cloneInto 才能被页面读到）；
+    /* 第一次加载：hook 不再听 DOM 事件武装，agent 只负责把 marker 写进 localStorage；
        第二次加载：hook 从同步 marker 直接武装，零时差。 */
     await m.command('WebDriver:Navigate', { url });
     await sleep(1100);
-    const first = await readReport();
-    const fp = (first.items || []).filter((i) => i.ok).length;
-    check('首次加载：异步配置通道生效（cloneInto）',
-      fp >= (first.items || []).length - 1 && fp > 0, fp + '/' + (first.items || []).length);
+    const firstMarker = m.unwrap(await m.command('WebDriver:ExecuteScript', {
+      script: 'var out = []; try {' +
+        '  for (var i = 0; i < localStorage.length; i++) {' +
+        '    var k = localStorage.key(i); var v = localStorage.getItem(k);' +
+        '    if (/^[01][01]{16}/.test(String(v || ""))) { out.push(String(v)); }' +
+        '  }' +
+        '} catch (e) {} return out;',
+      args: [], scriptTimeout: 20000
+    }));
+    check('首次加载写入 localStorage marker（供刷新后武装）',
+      Array.isArray(firstMarker) && firstMarker.length > 0, JSON.stringify(firstMarker));
 
     await m.command('WebDriver:Navigate', { url });
     await sleep(1600);

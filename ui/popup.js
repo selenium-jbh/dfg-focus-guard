@@ -31,6 +31,7 @@
   var store = { global: true, sites: {}, cfg: {}, fileAuto: true };
   var currentHost = '';
   var currentTabId = null;
+  var currentIsFile = false;
 
   function $(id) { return document.getElementById(id); }
 
@@ -65,7 +66,7 @@
     };
   }
 
-  function save(patch) {
+  function save(patch, reload) {
     var next = Object.assign({}, store, patch);
     store = normalize(next);
     chrome.storage.local.set({
@@ -74,18 +75,29 @@
       cfg: store.cfg,
       fileAuto: store.fileAuto
     }, function () {
-      notifyTab();
-      render();
+      notifyTab(function () {
+        if (reload) { reloadTab(); }
+        render();
+      });
     });
   }
 
-  function notifyTab() {
+  function reloadTab() {
     if (currentTabId === null) { return; }
+    try { chrome.tabs.reload(currentTabId); } catch (e) {}
+  }
+
+  function notifyTab(done) {
+    function finish() { if (done) { try { done(); } catch (e) {} } }
+    if (currentTabId === null) { finish(); return; }
     try {
-      chrome.tabs.sendMessage(currentTabId, { type: 'dfg:refresh' }, function () {
+      /* 只发给顶层 frame：marker 写在顶层 origin 的 localStorage 里。
+         等 agent 回复（marker 已写入）再刷新，避免刷新早于写入。 */
+      chrome.tabs.sendMessage(currentTabId, { type: 'dfg:refresh' }, { frameId: 0 }, function () {
         void chrome.runtime.lastError;
+        finish();
       });
-    } catch (e) {}
+    } catch (e) { finish(); }
   }
 
   function siteOn() {
@@ -104,7 +116,8 @@
     $('site').checked = on;
     $('dot').className = 'dot' + (armed ? ' on' : '');
     $('site-state').textContent = !store.global ? '总开关已关闭' : (on ? '本站已启用' : '本站未启用');
-    $('host').textContent = currentHost || '当前页面不支持（chrome:// 等）';
+    $('host').textContent = currentHost ||
+      (currentIsFile ? 'file://（由下方「文件页面自动启用」控制）' : '当前页面不支持（chrome:// 等）');
 
     MODULES.forEach(function (m) {
       var el = $('m-' + m.key);
@@ -117,7 +130,7 @@
     if (currentTabId === null) { el.textContent = '—'; return; }
     el.textContent = '读取中…';
     try {
-      chrome.tabs.sendMessage(currentTabId, { type: 'dfg:status' }, function (res) {
+      chrome.tabs.sendMessage(currentTabId, { type: 'dfg:status' }, { frameId: 0 }, function (res) {
         if (chrome.runtime.lastError || !res) {
           el.textContent = '未注入（刷新一次页面）';
           el.className = 'muted warn';
@@ -177,30 +190,28 @@
         var tab = tabs && tabs[0];
         currentTabId = tab ? tab.id : null;
         currentHost = hostOf(tab && tab.url);
+        currentIsFile = !!(tab && /^file:/i.test(String(tab.url || '')));
 
         buildGrid();
         render();
         probeTab();
 
         $('global').addEventListener('change', function () {
-          save({ global: $('global').checked });
+          save({ global: $('global').checked }, true);
         });
 
         $('file-auto').addEventListener('change', function () {
-          save({ fileAuto: $('file-auto').checked });
+          save({ fileAuto: $('file-auto').checked }, currentIsFile);
         });
 
         $('site').addEventListener('change', function () {
           var sites = Object.assign({}, store.sites);
           if (currentHost) { sites[currentHost] = $('site').checked; }
-          save({ sites: sites });
+          save({ sites: sites }, true);
         });
 
         $('reload').addEventListener('click', function () {
-          notifyTab();
-          if (currentTabId !== null) {
-            try { chrome.tabs.reload(currentTabId); } catch (e) {}
-          }
+          notifyTab(function () { reloadTab(); });
         });
       });
     });

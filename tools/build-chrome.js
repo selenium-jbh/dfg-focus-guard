@@ -35,7 +35,7 @@ function walk(dir, base, out) {
     const rel = base ? base + '/' + name : name;
     const st = fs.statSync(abs);
     if (st.isDirectory()) {
-      if (SKIP_DIRS.has(name)) continue;
+      if (SKIP_DIRS.has(name) || name.indexOf('.dfg-test-ext') === 0) continue;
       walk(abs, rel, out);
     } else if (!SKIP_FILES.has(name)) {
       out.push({ abs, rel, size: st.size });

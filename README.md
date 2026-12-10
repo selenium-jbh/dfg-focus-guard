@@ -5,7 +5,7 @@
 
 - 纯前端、无后台、**不联网**，权限只有 `storage` 和 `tabs`
 - 默认**不对任何站点生效**，按站点单独开关
-- 16 个模块可单独开关，三层自测（Node 单测 49 项 + 真机探针 + 浏览器自测页 15 项）
+- 16 个模块可单独开关，三层自测（Node 单测 64 项 + 真机探针 + 浏览器自测页 17 项）
 
 ---
 
@@ -29,14 +29,15 @@
 | 页面想做的事 | 页面实际看到的结果 |
 |---|---|
 | `document.hidden` | `false` |
+| 同源 `blob:` / `data:` iframe 里读真实可见性 | Chrome 下同样被接管（`match_origin_as_fallback`）；Firefox 不支持该键，blob 帧仍能看到真实状态 |
 | `document.visibilityState` | `'visible'` |
 | `document.addEventListener('visibilitychange')` | 注册成功、合成事件也送达，但**真实的**切换事件永远不会触发 |
 | `document.onvisibilitychange = fn` | 同上，属性写法一样生效 |
 | `window.addEventListener('blur')` / `window.onblur` | 同上，切窗口不报警 |
 | `document.hasFocus()` | `true` |
-| `document.fullscreenElement` | 恒非空（永远“还在全屏”） |
-| `document.exitFullscreen()` | 无效果，且不改变上面的状态 |
-| `document.addEventListener('fullscreenchange')` / `document.onfullscreenchange` | 事件照常派发，但那一刻 `fullscreenElement` 恒非空 → 页面只会读成“进入全屏” |
+| `document.fullscreenElement` | 页面请求全屏后恒非空（永远“还在全屏”） |
+| `document.exitFullscreen()` | 进入假全屏后无效果；从未请求过时保持原生（不会凭空把页面设成“已全屏”） |
+| `document.addEventListener('fullscreenchange')` / `document.onfullscreenchange` | 事件照常派发，但那一刻 `fullscreenElement` 恒非空 → 页面只会读成“进入全屏”（事件改为异步派发，贴近原生） |
 | `element.requestFullscreen()` | 只做标记（默认不进真全屏），并补一个合成 `fullscreenchange` 让页面把状态置为“已全屏” |
 | `:fullscreen` 伪类 / `querySelector(':fullscreen')` / `innerWidth === screen.width` | 假全屏时一起“已全屏”，页面自己的判定条件不会互相矛盾 |
 | `document`/`body` 级 `mouseleave` / `mouseout` / `pointerleave` | 只在指针**真的离开文档**时拦截，文档内部的移动照常派发（下拉菜单、tooltip 正常） |
@@ -45,8 +46,8 @@
 | `beforeunload` / `unload` / `pagehide` | 不派发，不弹“确定离开” |
 | `contextmenu` / `copy` / `paste` 的 `preventDefault()` | 无效，右键与复制恢复 |
 | F12 / Ctrl+Shift+I / Ctrl+U 的 `preventDefault()` | 无效 |
-| `document` **捕获阶段**监听 `keydown`（F5/F11/F12/Ctrl+R/Ctrl+W） | 真实的按键事件不送达（合成事件照常送达） |
-| `document.pointerLockElement` / `exitPointerLock()` | 恒非空、退不出来，切窗口不丢锁 |
+| `document` **捕获阶段**监听 `keydown`（F5/F11/F12/Ctrl+R/Ctrl+W） | 只有这几个键的真实事件不送达；普通按键照常送达（合成事件一律送达） |
+| `document.pointerLockElement` / `exitPointerLock()` | 页面请求后恒非空、退不出来，切窗口不丢锁 |
 | `window.blur()` | 无效 |
 | 后台标签页定时器被节流到 1s/60s | 仅在原生页面隐藏时由 Worker 接管；前台保持原生，CSP 拒绝 Worker 时自动回退 |
 | 后台 `requestAnimationFrame` 停摆 | 由 Worker 16ms 心跳续跑 |
@@ -75,14 +76,19 @@
 `isTrusted` 读作 `true`，同时 `instanceof Event`、`type`、`target`、`preventDefault()` 全部正常。
 
 **3. 原生性逐项对齐。**
-被替换的 getter/method 的 `name`、`length`、`toString()` 都与浏览器原生值一致
-（`function get hidden() { [native code] }`、`addEventListener.length === 2`）——
-否则一句 `Object.getOwnPropertyDescriptor(Document.prototype,'hidden').get.toString()` 就露馅。
+被替换的 getter/method 用 `Proxy` 包住原生函数：`name`、`length`、`toString()` 都与浏览器原生值一致
+（`function get hidden() { [native code] }`、`addEventListener.length === 2`），
+**没有 `prototype`、不能被 `new`**；跨 realm 的 `Function.prototype.toString` 也只返回 `[native code]`，
+不会把 hook 源码读出来。`isTrusted` 的 `getOwnPropertyDescriptor` 现在会原样转发，不再抛 TypeError。
 
-**4. 不在页面上留东西。**
+**4. 不在未启用站点上留东西，武装信息只放同源 localStorage。**
 没有 `window.__DFG_HOOK__`（要开 `调试接口` 模块才有）、没有 `data-dfg` 属性、没有可疑全局变量。
-配置通过 `sessionStorage` 同步下发，但键名每次安装随机，并且对这个键的 `getItem` / `setItem` / `key()` /
-`length` 全部隐身（`Object.keys()` 这类枚举接口仍是残余风险，见[已知边界](#已知边界)）。
+站点没启用时 hook 在 `document_start` 读完 marker 就直接返回：**一行补丁都不打**。
+
+启用后，agent 把 `武装位 + 16 位模块位图` 写进同源 `localStorage` 的随机键（新标签页也能零时差武装），
+hook 对这个键的 `getItem` / `setItem` / `key()` / `length` 全部隐身；但 `Object.keys()` / `storage[key]`
+这类 named property 访问仍能看到它（`sessionStorage` 也一样），见[已知边界](#已知边界)。
+配置只在“已武装页面且模块/站点开关真的变化”时通过 `dv:s` 做热更新；正常加载不广播。
 
 ---
 
@@ -149,7 +155,7 @@ npm run build:firefox  # 生成 dist/firefox/ 与 dist/*.xpi
 
 | 渠道 | 做法 | 适合 |
 |---|---|---|
-| 弹窗版本号 | 点插件图标，底部显示 `v1.3.1`，旁边「检查更新」直接打开 Releases 页 | 想知道自己装的是哪版 |
+| 弹窗版本号 | 点插件图标，底部显示 `v1.4.0`，旁边「检查更新」直接打开 Releases 页 | 想知道自己装的是哪版 |
 | GitHub Watch | 仓库页 **Watch → Custom → Releases**，之后每个 Release 会发邮件 | 想被通知（推荐给同学） |
 | 更新脚本 | `tools/update.ps1 -CheckOnly`，会打印「已装版本 / 最新版本」 | Windows，想一条命令查 |
 
@@ -161,7 +167,7 @@ npm run build:firefox  # 生成 dist/firefox/ 与 dist/*.xpi
    `dfg-focus-guard-chrome.zip`（Firefox 用 `.xpi`）
 2. 解压，**整体覆盖**原来那个目录（`chrome://extensions` 里能看到扩展的“来源”路径）
 3. 回到 `chrome://extensions`，点该扩展卡片上的 **刷新** 图标；用 `--load-extension` 启动的，重启 Chrome
-4. 站点开关和模块设置保存在 `chrome.storage` 里，**不会丢**；`sessionStorage` 里的标记会重新生成
+4. 站点开关和模块设置保存在 `chrome.storage` 里，**不会丢**；`localStorage` 里的 marker 会在刷新后重新生成（旧版 `sessionStorage` 标记会被自动清理）
 
 **一键（Windows）**
 
@@ -223,9 +229,11 @@ __DFG_HOOK__.state()
    覆盖 `Event.prototype.preventDefault` / `returnValue`，对 `contextmenu`/`copy`/`paste`/
    `selectstart` 和 F12 等按键直接失效，让页面无法禁用右键与复制。
 
-站点是否启用由隔离世界（`src/agent.js`）从 `chrome.storage` 读取后下发：配置同时被压缩成
-`标志位 + 位图 + 随机 token` 写进同源 `sessionStorage`，主世界在 `document_start` 同步扫描认领，
-从而做到零时差武装；稳态通信走 `dv:<token>:s` 随机事件通道。
+站点是否启用由隔离世界（`src/agent.js`）从 `chrome.storage` 读取后写到同源 `localStorage`
+的一个随机键里（值 = `武装位 + 16 位模块位图`）。主世界在 `document_start` 同步扫描认领：
+marker 的武装位为 1 才安装补丁，否则直接返回，未启用站点完全看不到 hook 的痕迹。
+`localStorage` 同源标签共享，所以新标签页第一次加载也能零时差武装；首次启用站点时由 agent
+先写 marker，弹窗会自动刷新一次让新页面武装。
 
 ---
 
@@ -233,7 +241,7 @@ __DFG_HOOK__.state()
 
 ```bash
 npm run check     # 语法检查 + 三处模块表/版本号一致性校验
-npm test          # Node 假 DOM 单测，49 项断言
+npm test          # Node 假 DOM 单测，64 项断言
 ```
 
 真机探针（需要本机装 Chrome，会自己起静态服务器 + 拉起浏览器）：
@@ -248,7 +256,7 @@ npm run install-test  # 真安装验证：CDP Extensions.loadUnpacked 装进临�
 > `install-test` 用的是一次性 profile，**不会动你正在用的 Chrome**；结束后自动删除。
 > 它是 Chrome 137+ 移除了 `--load-extension` 之后唯一能自动化“真安装”的路径。
 
-真实浏览器自测页（15 项，覆盖和真实监考页同一套手法）：
+真实浏览器自测页（17 项，覆盖和真实监考页同一套手法）：
 
 ```bash
 npm run serve     # python -m http.server 8123
@@ -256,7 +264,7 @@ npm run serve     # python -m http.server 8123
 # 并在弹窗里把 127.0.0.1:8123 也打开
 ```
 
-页面应显示 `15/15`；此时切到别的标签、别的窗口再回来，各项计数必须仍然是 0。
+页面应显示 `17/17`；此时切到别的标签、别的窗口再回来，各项计数必须仍然是 0。
 
 用 CDP 驱动的端到端测试（需要本机装 Chrome，且 Chrome < 137）：
 
@@ -272,7 +280,7 @@ npm run build:firefox     # 先生成 dist/firefox
 npm run test:firefox      # 临时安装 → 写站点开关 → 自测页 → 刷新 → 切标签页 → 读弹窗
 ```
 
-它会走完“装扩展 → 写站点开关 → 打开自测页 → 刷新 → 读 15 项 → 切标签页再切回 → 读弹窗”的全流程，
+它会走完“装扩展 → 写站点开关 → 打开自测页 → 刷新 → 读 17 项 → 切标签页再切回 → 读弹窗”的全流程，
 结束后自动删除临时 profile。`--ext` 也可以直接指向 xpi，顺带验证打包结构。
 
 ---
@@ -282,15 +290,26 @@ npm run test:firefox      # 临时安装 → 写站点开关 → 自测页 → �
 - **`isTrusted` 之外的时序特征**：扩展能把 `isTrusted` 读到 `true`（通过 Proxy），但
   `event instanceof Event` 之下的**内部槽**仍然是真的合成事件；页面如果做极端自省
   （比较 `structuredClone`、跨 realm 传递事件对象）仍可能看出差别。
-- **存储枚举**：`sessionStorage.getItem` / `key()` / `length` 已对该键隐身，但
-  `Object.keys(sessionStorage)` 这类直接枚举仍可能看到那个随机键名（值是一串无意义位图）。
-- **`Object.getOwnPropertyNames(window)` 之外的原型自省**：所有补丁都在原型上，页面可以
-  `Object.getOwnPropertyNames(Window.prototype)` 与一个干净 iframe 对比，看到同名但不同的函数对象。
-  这是任何主世界注入方案的天花板。
+- **存储枚举**：`getItem` / `key()` / `length` 已对 marker 隐身，但 `Object.keys(localStorage)` /
+  `Object.getOwnPropertyNames(localStorage)` / `localStorage[key]` 这类 named property 访问
+  仍能看到随机键名和完整值（`武装位 + 16 位模块位图`，不是“无意义位图”）。
+- **marker 可被页面伪造**：页面只要知道格式，就能自己往 localStorage 写一个 shape 正确的值；
+  下一次加载时 hook 可能短暂武装，随后 agent 用 `0` marker 把它解除。页面可以借此判断扩展是否存在。
+  彻底解决需要把配置从扩展侧注入（service worker + `chrome.scripting`），不在当前纯 content-script 方案内。
+- **已启用站点的配置事件**：`dv:s` 只在“hook 启动时已武装且配置真的变化”时派发（弹窗改模块 / 关闭站点）。
+  页面在这个站点上可以监听它；正常加载不会广播。
+- **跨 realm 的 `toString`**：被 Proxy 包住的原生函数在干净 realm 里调用会返回 `function () { [native code] }`，
+  不含源码，但缺少函数名；与真正原生函数的 `function hasFocus() { [native code] }` 对比仍是一个细微特征。
+- **`isTrusted` 描述符**：`Object.getOwnPropertyDescriptor(e,'isTrusted')` 不再抛错，但拿到的
+  `descriptor.get.call(e)` 仍会读到 `false`（不可配置的实例访问器无法替换）。
+- **原型自省**：所有补丁都在原型上，页面仍可把 `Object.getOwnPropertyNames(Window.prototype)`
+  与干净 iframe 对比，看到同名但不同的函数对象。这是任何主世界注入方案的天花板。
 - **`isTrusted` 事件与合成事件混用**：页面若严格区分“自己派发的”与“扩展派发的”，仍可通过
   `WeakSet` 记录自己 dispatch 过的对象来推断。
 - **纯 CSS `:fullscreen` 规则**：JS 侧已经自洽，但浏览器真实的全屏状态不会变，`:fullscreen` 的
   **样式表规则**不会应用。页面若靠 CSS 拉伸布局，画面可能不是它预期的样子（功能不受影响）。
+- **首次启用后的第一次加载**：marker 由 agent 在页面加载后写入；弹窗会自动刷新一次，刷新后的页面才武装。
+  如果绕过弹窗直接打开一个从未记录过 marker 的新站点，第一次加载不保护，需手动刷新。
 - **服务端判断**：答题节奏、心跳时间戳、IP/UA 变化这类，DOM 层碰不到
 - **媒体流**：摄像头、麦克风、屏幕共享、人脸识别
 - **原生客户端**：只能在浏览器页面里生效，Electron/客户端不行
@@ -298,6 +317,8 @@ npm run test:firefox      # 临时安装 → 写站点开关 → 自测页 → �
 - **真实指纹**：故意做时序测量（`debugger` 前后 `performance.now()` 差值）的页面无法完全掩盖
 - **`file://` 页面**：需要在扩展详情里额外打开“允许访问文件网址”（弹窗里另有 `file://` 自动启用开关）。
   Firefox 在 `about:addons` → 该扩展 → **权限** 里打开“访问文件网址”，授权后需刷新页面
+- **Firefox 的 `blob:` / `data:` 子帧**：Firefox 不支持 `match_origin_as_fallback`；
+  Chrome 下这些帧同样被接管，Firefox 下仍可看到真实状态
 - **Firefox 的 `about:blank` 子帧**：Firefox 128 起才支持 `content_scripts.world: "MAIN"`；
   更低版本不会加载（manifest 已用 `strict_min_version: "128.0"` 拦截）
 
@@ -308,12 +329,13 @@ npm run test:firefox      # 临时安装 → 写站点开关 → 自测页 → �
 ```
 manifest.json          MV3 清单
 src/hook.js            主世界：全部补丁（核心）
-src/agent.js           隔离世界：读 storage → 写同步 marker + 事件通道下发
+src/agent.js           隔离世界：读 storage → 写 localStorage marker（同源标签共享）
 ui/popup.html|css|js   弹窗：总开关、站点开关、16 个模块开关、接管状态
 icons/                 16/32/48/128 图标
-tests/detector.html    15 项浏览器自测页
+tests/detector.html    17 项浏览器自测页
 tests/probe.html       20 项取证页（真机探针用）
-tools/hook-smoke.js    Node 假 DOM 单测（49 项）
+tools/hook-smoke.js    Node 假 DOM 单测（64 项）
+tools/chrome-path.js   解析本机 Chrome 路径（Program Files / LOCALAPPDATA）
 tools/config-sync.js   三处模块表 / 版本号一致性校验
 tools/probe.js         CDP 真机探针（可对比原生基线）
 tools/install-test.js    CDP 真安装验证（Extensions.loadUnpacked，临时 profile）

@@ -1,5 +1,56 @@
 # 更新日志
 
+## 1.4.0
+
+这一版的主题是**“未启用站点零痕迹 + 配置通道不再广播”**，同时修掉一批可被页面稳定探测的指纹。
+
+### 安全 / 隐蔽性
+
+- **hook 只在已武装站点安装补丁**：启动时同步读取同源 `localStorage` 的 marker，marker 的武装位不是 1 就直接返回。
+  未启用站点不会看到任何被替换的 DOM 方法/访问器，`hasOwnProperty('prototype')`、干净 iframe 对比、
+  `console.log` 形状这类检测都失效。
+- **配置不再通过 DOM 事件广播**：agent 只写 marker；`dv:s` 仅在“本 frame 的 hook 启动时已武装且配置真的变化”时
+  （弹窗改模块 / 关闭站点）派发。删除了 `dv:r` 回复和 `dv:ping` 通道，页面无法用固定事件名探测扩展或自武装。
+- **marker 改为 `localStorage`**：同源标签共享，新标签页第一次加载也能零时差武装；旧版
+  `sessionStorage` marker 自动清理。`getItem` / `setItem` / `key()` / `length` 对该键隐身；
+  `Object.keys` / `storage[key]` 仍可读到完整值（已知边界，README 已如实写明）。
+- **子帧不再覆盖父页面 marker**：`about:blank` / `blob:` / `srcdoc` 等继承来源的 frame 不再按“未启用”
+  写 0 marker，避免一个 blob iframe 就把整个站点的武装状态关掉。
+- **Chrome 增加 `match_origin_as_fallback`**：同源 `blob:` / `data:` frame 也会被注入，页面不能再靠
+  `iframe.contentDocument.hidden` 或跨 realm 的 `Function.prototype.toString` 读取真实状态/源码。
+  Firefox 不支持该键，构建时自动移除。
+- **替换函数改用 Proxy 包住原生函数**：没有 `prototype`、不可 `new`、跨 realm 的 `toString` 只返回
+  `[native code]`，不再泄露 hook 源码；Proxy 不可用时回退到 getter 生成的无 prototype 函数。
+- **`isTrusted` 的 `getOwnPropertyDescriptor` 不再抛 TypeError**：GPD trap 原样转发；页面仍可通过
+  `descriptor.get.call(e)` 读到 `false`，已写进已知边界。
+- **重复 `addEventListener` 去重**：同一 `(type, listener, capture)` 只注册一次，`removeEventListener` 一次即可摘掉；
+  `once` 触发后映射会清理。
+- **`hotkeys` 收窄到文档承诺的键**：只吞 F5 / F11 / F12 / Ctrl+R / Ctrl+W 的真实文档捕获事件，
+  普通按键照常送达，避免打坏依赖 document 捕获的应用。
+- **`window.blur()` 真正失效**（此前只有文档声明）；`resume` 生命周期事件也纳入过滤。
+- **`document.hasFocus()` 由 `visibility` 或 `focusEvents` 任一开启即保持 true**，避免两个模块独立开关时自相矛盾。
+- **全屏 / 指针锁事件改为异步派发**（贴近原生）；`preventDefault` / `returnValue` 只对真实事件生效，
+  页面自派发的合成 F12/右键事件仍可正常阻止；`exitFullscreen()` 只在真的进入过假全屏后才拦截。
+- **rAF 后台保活修复**：队列清空后 `stop` 的 ticker 会在下次 rAF 时重新 `start`；Worker 失败（CSP）
+  会终止并回退原生 rAF，不再永久丢失回调。
+
+### 工程
+
+- `tools/config-sync.js` 新增 `agent.KEYS` 位图打包顺序校验（此前只校验 `DEFAULT_CFG`，顺序被改会静默错位）。
+- 新增 `tools/chrome-path.js`：自动解析 Program Files / Program Files (x86) / `LOCALAPPDATA` 下的 Chrome；
+  `install-test` 的临时 profile 改用系统临时目录，不再在仓库同级留下 `.chrome-install-profile-*`。
+- `package.json` 的 Node engines 改为 `>=22`（CDP 工具使用全局 `WebSocket`）；`npm run check` 覆盖全部 tools。
+- 弹窗：站点/总开关/文件页面开关变化后，等 agent 写完 marker 再自动刷新当前页；`file://` 页面不再显示
+  “当前页面不支持”。
+
+### 测试
+
+- `npm test` 从 49 项扩到 **64 项**：新增 Proxy 函数形状、重复 listener、`isTrusted` GPD、hotkeys 过滤、
+  `window.blur`、无 marker 不自武装、已武装页热更新、named property 边界等断言。
+- `tests/detector.html` 扩到 **17 项**：新增“同一 listener 注册两次只触发一次”“isTrusted 的 GPD 不抛”。
+- Chrome 127 + Firefox 161 真机均 17/17；`install-test` 的冻结、真实按键、假全屏链路通过；
+  Firefox Marionette 首次加载写 marker、刷新后 17/17、切标签、弹窗读写全部通过。
+
 ## 1.3.1
 
 侧载（sideload）扩展不会自动更新，这一版把"怎么知道有新版本、怎么升"补上。

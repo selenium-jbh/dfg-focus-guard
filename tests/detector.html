@@ -37,8 +37,8 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>DFG 检测自测页 · v2</h1>
-  <p class="sub">启用插件后打开本页：应当 15/15。切到别的标签 / 别的窗口再回来，计数仍不变。</p>
+  <h1>DFG 检测自测页 · v3</h1>
+  <p class="sub">启用插件后打开本页：应当 17/17。切到别的标签 / 别的窗口再回来，计数仍不变。</p>
 
   <div class="bar">
     <button id="btn-fs">① 请求全屏</button>
@@ -64,7 +64,8 @@
     real: { vis: 0, blur: 0, focus: 0, mouseLeave: 0, unload: 0, fs: 0, keyCap: 0 },
     probe: { vis: 0, blur: 0, mouseOut: 0, keyCap: 0, fsTrusted: false },
     fsLog: [], fsReq: 0, fsExit: 0, consoleLeak: 0,
-    ctxChecked: false, ctxBlocked: 0, probeDone: false
+    ctxChecked: false, ctxBlocked: 0, probeDone: false,
+    dupHits: 0, gopdOk: false, gopdErr: ''
   };
 
   /* ---------- 页面侧监听：与真实监考页一样的写法 ----------
@@ -77,6 +78,8 @@
   window.addEventListener('beforeunload', function (e) { S.real.unload++; e.preventDefault(); return 'x'; });
   document.addEventListener('fullscreenchange', function (e) {
     if (!e.isTrusted) { S.probe.fsTrusted = true; }
+    try { Object.getOwnPropertyDescriptor(e, 'isTrusted'); S.gopdOk = true; }
+    catch (err) { S.gopdErr = String(err); }
     S.real.fs++;
     S.fsLog.push(!!document.fullscreenElement);
   });
@@ -122,6 +125,15 @@
     void before;
   }
   runProbe();
+
+  /* 原生语义：同一个 listener 注册两次只应触发一次 */
+  (function () {
+    function dup() { S.dupHits++; }
+    document.addEventListener('visibilitychange', dup);
+    document.addEventListener('visibilitychange', dup);
+    document.dispatchEvent(new Event('visibilitychange'));
+    document.removeEventListener('visibilitychange', dup);
+  })();
 
   /* ---------- 按钮 ---------- */
   document.getElementById('btn-fs').addEventListener('click', function () {
@@ -200,7 +212,13 @@
     { name: 'beforeunload 未派发', ok: function () { return S.real.unload === 0; },
       val: function () { return 'unload ×' + S.real.unload; } },
     { name: '没有暴露 window.__DFG_HOOK__', ok: function () { return typeof window.__DFG_HOOK__ === 'undefined'; },
-      val: function () { return typeof window.__DFG_HOOK__; } }
+      val: function () { return typeof window.__DFG_HOOK__; } },
+    { name: '同一 listener 注册两次只触发一次',
+      ok: function () { return S.dupHits === 1; },
+      val: function () { return 'hits ' + S.dupHits; } },
+    { name: 'isTrusted 的 getOwnPropertyDescriptor 不抛',
+      ok: function () { return S.fsLog.length === 0 ? true : !!S.gopdOk; },
+      val: function () { return S.fsLog.length === 0 ? '未请求，跳过' : (S.gopdErr || 'ok'); } }
   ];
 
   function render() {
