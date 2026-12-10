@@ -1,11 +1,11 @@
 {
   "name": "dfg-focus-guard",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "private": true,
   "description": "A Manifest V3 extension that makes pages believe the tab is visible, focused and still in fullscreen.",
   "license": "MIT",
   "scripts": {
-    "check": "node --check src/hook.js && node --check src/agent.js && node --check ui/popup.js && node --check tools/config-sync.js && node --check tools/encoding-check.js && node --check tools/build-chrome.js && node --check tools/build-firefox.js && node --check tools/firefox-test.js && node tools/config-sync.js && node tools/encoding-check.js",
+    "check": "node --check src/hook.js && node --check src/agent.js && node --check ui/popup.js && node --check tools/config-sync.js && node --check tools/encoding-check.js && node --check tools/chrome-path.js && node --check tools/build-chrome.js && node --check tools/build-firefox.js && node --check tools/firefox-test.js && node --check tools/hook-smoke.js && node --check tools/probe.js && node --check tools/install-test.js && node --check tools/e2e.js && node --check tools/make-test-ext.js && node --check tools/pem-id.js && node --check tools/verify-build.js && node tools/config-sync.js && node tools/encoding-check.js",
     "test": "node tools/hook-smoke.js",
     "verify": "node tools/probe.js --hook=src/hook.js --withagent=1",
     "verify:native": "node tools/probe.js --nohook=1",
@@ -20,6 +20,6 @@
     "test:firefox": "node tools/firefox-test.js --ext=dist/firefox"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   }
 }

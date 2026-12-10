@@ -1,7 +1,7 @@
 /* 开发用：真机 Chrome 端到端验证（CDP 驱动，不依赖任何第三方包）
    用法：
-     node dev/e2e.js --ext=<扩展目录> --url=<测试页>            # 用 --load-extension 装载
-     node dev/e2e.js --url=<测试页>                             # 不传 --ext，验证“外部安装是否生效”
+     node tools/e2e.js --ext=<扩展目录> --url=<测试页>        # 用 --load-extension 装载（Chrome < 137）
+     node tools/e2e.js --url=<测试页>                         # 不传 --ext，验证“外部安装是否生效”
 */
 'use strict';
 
@@ -9,9 +9,9 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const findChrome = require('./chrome-path.js');
 
-const CHROME = process.env.DFG_CHROME ||
-  path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe');
+const CHROME = findChrome();
 
 const argv = {};
 for (const a of process.argv.slice(2)) {

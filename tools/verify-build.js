@@ -91,6 +91,8 @@ if (c) {
   if (c.manifest.browser_specific_settings) bad('chrome.zip 里混进了 Firefox 的 manifest');
   if (c.manifest.version !== repoVersion) bad('chrome.zip 版本 ' + c.manifest.version + ' 与仓库 ' + repoVersion + ' 不一致');
   if (c.names.includes('tests/detector.html')) bad('chrome.zip 默认不应包含 tests/（用 --with-dev=1 才带）');
+  const ccs = c.manifest.content_scripts || [];
+  if (!ccs.some((x) => x.match_origin_as_fallback)) bad('chrome manifest 缺 match_origin_as_fallback（blob:/data: 子帧未覆盖）');
   if (!c.manifest.browser_specific_settings) ok('chrome manifest ' + c.manifest.version);
 }
 
@@ -101,6 +103,8 @@ if (f) {
   if (f.manifest.minimum_chrome_version) bad('firefox manifest 还留着 minimum_chrome_version');
   if (f.manifest.version !== repoVersion) bad('firefox 版本 ' + f.manifest.version + ' 与仓库 ' + repoVersion + ' 不一致');
   if (!Array.isArray(f.manifest.host_permissions) || !f.manifest.host_permissions.length) bad('firefox manifest 缺 host_permissions');
+  const fcs = f.manifest.content_scripts || [];
+  if (fcs.some((x) => x.match_origin_as_fallback)) bad('firefox manifest 仍含 match_origin_as_fallback（Firefox 不支持）');
 }
 
 const hookC = c && c.names.includes('src/hook.js');

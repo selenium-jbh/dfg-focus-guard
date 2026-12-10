@@ -43,10 +43,16 @@ function makeDOM() {
     constructor() { this.__l = []; }
     addEventListener(type, fn) {
       const opts = arguments[2];
-      this.__l.push({ type: String(type), fn, opts });
+      const capture = typeof opts === 'boolean' ? opts : !!(opts && opts.capture);
+      const t = String(type);
+      /* 原生 EventTarget 对相同 (type, callback, capture) 的重复注册是 no-op */
+      if (this.__l.some((it) => it.type === t && it.fn === fn && it.capture === capture)) return;
+      this.__l.push({ type: t, fn, opts, capture });
     }
     removeEventListener(type, fn) {
-      this.__l = this.__l.filter((it) => !(it.type === String(type) && it.fn === fn));
+      const opts = arguments[2];
+      const capture = typeof opts === 'boolean' ? opts : !!(opts && opts.capture);
+      this.__l = this.__l.filter((it) => !(it.type === String(type) && it.fn === fn && it.capture === capture));
     }
     dispatchEvent(ev) {
       if (!ev.target) ev.target = this;
@@ -122,7 +128,7 @@ function makeDOM() {
   });
 
   const ON_PROPS = [
-    'onvisibilitychange', 'onwebkitvisibilitychange', 'onmozvisibilitychange', 'onfreeze',
+    'onvisibilitychange', 'onwebkitvisibilitychange', 'onmozvisibilitychange', 'onfreeze', 'onresume',
     'onblur', 'onfocus',
     'onfullscreenchange', 'onwebkitfullscreenchange', 'onmozfullscreenchange', 'onmsfullscreenchange',
     'onmouseleave', 'onmouseout', 'onpointerleave', 'onpointerout',
@@ -169,6 +175,7 @@ function makeDOM() {
     get outerHeight() { return 1100; }
     get screenX() { return 40; }
     get screenY() { return 60; }
+    blur() { this.__blurred = true; }
   }
 
   class FakeStorage {
@@ -176,8 +183,17 @@ function makeDOM() {
     get length() { return this.__m.size; }
     key(i) { const k = Array.from(this.__m.keys())[i]; return k === undefined ? null : k; }
     getItem(k) { const v = this.__m.get(String(k)); return v === undefined ? null : v; }
-    setItem(k, v) { this.__m.set(String(k), String(v)); }
-    removeItem(k) { this.__m.delete(String(k)); }
+    setItem(k, v) {
+      const key = String(k);
+      this.__m.set(key, String(v));
+      /* 真实 Storage 的 named property 行为：storage[key] 也能直接读到 */
+      try { this[key] = String(v); } catch (e) {}
+    }
+    removeItem(k) {
+      const key = String(k);
+      this.__m.delete(key);
+      try { delete this[key]; } catch (e) {}
+    }
   }
 
   addOnProps(FakeWindow.prototype);
@@ -269,6 +285,11 @@ FakeEventRef = A.D.FakeEvent;
 check('document.hidden 为 false', () => A.doc.hidden === false);
 check('visibilityState 为 visible', () => [A.doc.visibilityState === 'visible', A.doc.visibilityState]);
 check('hasFocus() 为 true', () => A.doc.hasFocus() === true);
+check('window.blur() 在武装时无效', () => {
+  A.win.__blurred = false;
+  A.win.blur();
+  return [A.win.__blurred === false];
+});
 check('outerWidth = innerWidth + 8', () => [A.win.outerWidth - A.win.innerWidth === 8, A.win.outerWidth]);
 
 console.log('-- 原生性伪装（v1 的指纹）--');
@@ -288,6 +309,19 @@ check('addEventListener.toString 为 native', () => {
 check('addEventListener.length 与原生一致（2）', () => {
   const fd = Object.getOwnPropertyDescriptor(A.D.ET.prototype, 'addEventListener');
   return [fd.value.length === 2, 'len ' + fd.value.length];
+});
+check('hidden getter 没有 prototype（原生 DOM 访问器形状）', () => {
+  const g = Object.getOwnPropertyDescriptor(A.D.FakeDocument.prototype, 'hidden').get;
+  return [
+    !Object.prototype.hasOwnProperty.call(g, 'prototype'),
+    Object.getOwnPropertyNames(g).join(',')
+  ];
+});
+check('addEventListener 没有 prototype 且不可 new（原生 DOM 方法形状）', () => {
+  const fn = Object.getOwnPropertyDescriptor(A.D.ET.prototype, 'addEventListener').value;
+  let threw = false;
+  try { new fn(); } catch (e) { threw = true; }
+  return [!Object.prototype.hasOwnProperty.call(fn, 'prototype') && threw];
 });
 
 console.log('-- 探针防护：页面自派发必须照常送达 --');
@@ -343,6 +377,43 @@ check('removeEventListener 能摘掉包装（合成也不再来）', () => {
   A.doc.dispatchEvent(Ev('visibilitychange'));
   return [n === 0, 'hits ' + n];
 });
+check('同一 listener 重复注册只触发一次（原生语义）', () => {
+  let n = 0;
+  function h() { n++; }
+  A.doc.addEventListener('visibilitychange', h);
+  A.doc.addEventListener('visibilitychange', h);
+  A.doc.dispatchEvent(Ev('visibilitychange'));
+  return [n === 1, 'hits ' + n];
+});
+check('removeEventListener 一次就能摘掉重复注册', () => {
+  let n = 0;
+  function h() { n++; }
+  A.doc.addEventListener('visibilitychange', h);
+  A.doc.addEventListener('visibilitychange', h);
+  A.doc.removeEventListener('visibilitychange', h);
+  A.doc.dispatchEvent(Ev('visibilitychange'));
+  return [n === 0, 'hits ' + n];
+});
+
+console.log('-- hotkeys 只吞指定键 --');
+check('普通 a 键真实事件照常送达 document 捕获监听', () => {
+  let n = 0;
+  A.doc.addEventListener('keydown', () => { n++; }, true);
+  trusted(A.doc, Ev('keydown', { key: 'a' }));
+  return [n === 1, 'hits ' + n];
+});
+check('F5 真实事件被吞（document 捕获）', () => {
+  let n = 0;
+  A.doc.addEventListener('keydown', () => { n++; }, true);
+  trusted(A.doc, Ev('keydown', { key: 'F5' }));
+  return [n === 0, 'hits ' + n];
+});
+check('Ctrl+R 真实事件被吞（document 捕获）', () => {
+  let n = 0;
+  A.doc.addEventListener('keydown', () => { n++; }, true);
+  trusted(A.doc, Ev('keydown', { key: 'r', ctrlKey: true }));
+  return [n === 0, 'hits ' + n];
+});
 
 console.log('-- 鼠标离开：只在“真的离开文档”时吞 --');
 check('文档级 mouseout + relatedTarget=null（真实离开）被吞', () => {
@@ -367,21 +438,16 @@ check('body 的 onmouseout 属性也被接管', () => {
 });
 
 console.log('-- 全屏：状态、事件、isTrusted、:fullscreen 全自洽 --');
+let fsSeen = null, fsPropCount = 0, fsGopdErr = null;
+A.doc.addEventListener('fullscreenchange', function (e) {
+  fsSeen = e.isTrusted;
+  try { Object.getOwnPropertyDescriptor(e, 'isTrusted'); }
+  catch (err) { fsGopdErr = err; }
+});
+A.doc.onfullscreenchange = function () { fsPropCount++; };
 check('requestFullscreen 后 fullscreenElement 非空', () => {
   A.doc.documentElement.requestFullscreen();
   return [!!A.doc.fullscreenElement, String(A.doc.fullscreenElement)];
-});
-check('合成 fullscreenchange 的 isTrusted 为 true', () => {
-  let seen = null;
-  A.doc.addEventListener('fullscreenchange', (e) => { seen = e.isTrusted; });
-  A.doc.documentElement.requestFullscreen();
-  return [seen === true, String(seen)];
-});
-check('document.onfullscreenchange 属性处理器会跑（v1 的致命 bug）', () => {
-  let n = 0;
-  A.doc.onfullscreenchange = () => { n++; };
-  A.doc.documentElement.requestFullscreen();
-  return [n === 1, 'hits ' + n];
 });
 check('真实 fullscreenchange（用户按 Esc 等）被吞', () => {
   let n = 0;
@@ -402,20 +468,32 @@ check('requestPointerLock 后 pointerLockElement 非空', () => {
 });
 
 console.log('-- 默认行为与自指纹 --');
-check('contextmenu 的 preventDefault 失效', () => {
+check('真实 contextmenu 的 preventDefault 失效', () => {
   const e = Ev('contextmenu');
+  e.__setTrusted();
   e.preventDefault();
   return [e.defaultPrevented === false];
+});
+check('合成 contextmenu 的 preventDefault 正常（页面自检不受影响）', () => {
+  const e = Ev('contextmenu');
+  e.preventDefault();
+  return [e.defaultPrevented === true];
 });
 check('普通 click 的 preventDefault 正常', () => {
   const e = Ev('click');
   e.preventDefault();
   return [e.defaultPrevented === true];
 });
-check('F12 preventDefault 失效', () => {
+check('真实 F12 的 preventDefault 失效', () => {
   const e = Ev('keydown', { key: 'F12' });
+  e.__setTrusted();
   e.preventDefault();
   return [e.defaultPrevented === false];
+});
+check('合成 F12 的 preventDefault 正常', () => {
+  const e = Ev('keydown', { key: 'F12' });
+  e.preventDefault();
+  return [e.defaultPrevented === true];
 });
 check('console.log 被无效化', () => {
   const n = A.calls.log;
@@ -428,31 +506,38 @@ check('sessionStorage 的 marker 不计入 length / key()', () => [
   A.storage.length === 0 && A.storage.key(0) === null,
   'len ' + A.storage.length
 ]);
+check('已知边界：named property（storage[key]）仍能直接读到 marker', () => [
+  A.storage['__vs'] === pack(BASE_CFG, true),
+  String(A.storage['__vs'])
+]);
 check('Object.getOwnPropertyNames(window) 里没有 dfg 痕迹', () => [
   Object.getOwnPropertyNames(A.win).every((k) => !/dfg/i.test(k)),
   Object.getOwnPropertyNames(A.win).join(',')
 ]);
 
-console.log('== B. 首次加载（异步下发配置）==');
+console.log('== B. 没有 marker：不武装、不接受页面自武装 ==');
 const B = build({ marker: null });
 check('无 marker 时保持待命', () => B.doc.hidden === true);
-check('cfg 下发后立刻武装', () => {
+check('无 marker 时页面派发 dv:s 不会武装', () => {
   B.doc.dispatchEvent(new B.D.FakeCustomEvent('dv:s', { detail: { s: pack(BASE_CFG, true) } }));
-  return [B.doc.hidden === false && B.doc.visibilityState === 'visible'];
-});
-check('exposeApi 打开后 __DFG_HOOK__.state() 可用', () => {
-  const cfg = Object.assign({}, BASE_CFG, { exposeApi: true });
-  B.doc.dispatchEvent(new B.D.FakeCustomEvent('dv:s', { detail: { s: pack(cfg, true) } }));
-  const st = B.win.__DFG_HOOK__ && B.win.__DFG_HOOK__.state();
-  return [!!st && st.armed === true, st && JSON.stringify(st.blocked)];
-});
-check('关掉后恢复正常（并撤掉调试接口）', () => {
-  const cfg = Object.assign({}, BASE_CFG, { exposeApi: true });
-  B.doc.dispatchEvent(new B.D.FakeCustomEvent('dv:s', { detail: { s: pack(cfg, false) } }));
+  B.doc.dispatchEvent(new B.D.FakeCustomEvent('dv:s', { detail: { armed: true, cfg: BASE_CFG } }));
   return [B.doc.hidden === true && typeof B.win.__DFG_HOOK__ === 'undefined'];
 });
+check('无 marker 时 hook 不注册 dv:s 监听', () => [B.doc.count('dv:s') === 0, 'listeners ' + B.doc.count('dv:s')]);
 
-console.log('== C. 未启用站点 ==');
+const B2 = build({ marker: pack(Object.assign({}, BASE_CFG, { exposeApi: true }), true) });
+check('已武装页：exposeApi 下 state() 可用', () => {
+  const st = B2.win.__DFG_HOOK__ && B2.win.__DFG_HOOK__.state();
+  return [!!st && st.armed === true, st && JSON.stringify(st.blocked)];
+});
+check('已武装页：dv:s 热更新（armed=false）解除武装并撤掉 API', () => {
+  const cfg = Object.assign({}, BASE_CFG, { exposeApi: true });
+  B2.doc.dispatchEvent(new B2.D.FakeCustomEvent('dv:s', { detail: { s: pack(cfg, false) } }));
+  return [B2.doc.hidden === true && typeof B2.win.__DFG_HOOK__ === 'undefined'];
+});
+check('解除武装后 dv:s 监听被移除', () => [B2.doc.count('dv:s') === 0, 'listeners ' + B2.doc.count('dv:s')]);
+
+console.log('== C. 未启用站点（marker=0）==');
 const C = build({ marker: pack(BASE_CFG, false) });
 check('marker=0：hidden 保持原生', () => C.doc.hidden === true);
 check('marker=0：blur 监听原生注册（真实事件照常触发）', () => {
@@ -461,12 +546,15 @@ check('marker=0：blur 监听原生注册（真实事件照常触发）', () => 
   trusted(C.win, Ev('blur'));
   return [n === 1, 'hits ' + n];
 });
+check('marker=0：window.blur() 保持原生', () => {
+  C.win.__blurred = false;
+  C.win.blur();
+  return [C.win.__blurred === true];
+});
 check('marker=0：outerWidth 透传原生', () => [C.win.outerWidth === 1500, String(C.win.outerWidth)]);
-check('marker=0：onbeforeunload 的返回值仍会写进 returnValue（原生语义保留）', () => {
+check('marker=0：hook 不接管 onbeforeunload（不额外注册监听）', () => {
   C.win.onbeforeunload = function () { return 'sure?'; };
-  const ev = Ev('beforeunload');
-  trusted(C.win, ev);
-  return [ev.returnValue === 'sure?', String(ev.returnValue)];
+  return [C.win.count('beforeunload') === 0, 'listeners ' + C.win.count('beforeunload')];
 });
 check('武装站点：onbeforeunload 既不触发也不设置 returnValue', () => {
   let n = 0;
@@ -507,5 +595,14 @@ check('后台 Worker 被 CSP 拒绝后，等待中的任务转回原生计时器
 ]);
 T.win.clearTimeout(fallbackId);
 
-console.log(`\n结果：通过 ${pass} 项，失败 ${fail} 项`);
-process.exit(fail ? 1 : 0);
+(async function () {
+  /* fullscreenchange 现在是异步派发，等微任务跑完再断言 */
+  await Promise.resolve();
+  await Promise.resolve();
+  check('合成 fullscreenchange 的 isTrusted 为 true（异步派发）', () => [fsSeen === true, String(fsSeen)]);
+  check('document.onfullscreenchange 属性处理器会跑（异步派发）', () => [fsPropCount === 1, 'hits ' + fsPropCount]);
+  check('isTrusted 的 getOwnPropertyDescriptor 不抛 TypeError', () => [fsGopdErr === null, fsGopdErr && fsGopdErr.message]);
+
+  console.log(`\n结果：通过 ${pass} 项，失败 ${fail} 项`);
+  process.exit(fail ? 1 : 0);
+})();

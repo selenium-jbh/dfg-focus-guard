@@ -6,6 +6,7 @@ dist/
 # 本机安装/调试残留
 .dfg-*
 .chk-*
+.chrome-install-profile-*
 *.crx
 *.pem
 *.log

@@ -1,20 +1,19 @@
 /* =========================================================================
- * DFG Hook · MAIN world · document_start · kernel v2
+ * DFG Hook · MAIN world · document_start · kernel v3
  *
  * 目标：让页面**看不出**自己被接管，同时认为：
  *   标签页可见 / 窗口有焦点 / 仍在全屏 / 鼠标未离开 / 控制台未打开 / 不打算离开
  *
- * v2 相对 v1 的关键变化（都是为了“不可探测”）：
- *   1. 事件不再“丢弃注册”，而是注册一个过滤包装：
- *        · 页面自己 dispatchEvent 的事件 → 照常送达（否则“注册后自派发”探针立刻识破）
- *        · 真实事件（isTrusted）→ 由模块开关决定是否吞掉
- *   2. on* 属性处理器（window.onblur / document.onfullscreenchange …）同样走过滤，
- *      页面赋值成功、真实事件不触发、脚本自派发可触发。
- *   3. 合成事件（假全屏 announce）的 isTrusted 伪装成 true。
- *   4. 访问器/方法的 name / length / toString 与原生逐项对齐（get hidden 之类）。
- *   5. 假全屏做到“自洽”：:fullscreen / innerWidth / outerWidth / screenX 一起改。
- *   6. 配置通过 sessionStorage 同步下发（零时差武装），并对页面隐藏这个存储项。
- *   7. 调试全局 __DFG_HOOK__ 默认不存在（cfg.exposeApi 打开才有）。
+ * v3 相对 v2 的关键变化：
+ *   1. marker 驱动武装：启动时读同源 localStorage / sessionStorage 的 marker，
+ *      武装位不是 1 就**直接返回**，未启用站点一行补丁都不打。
+ *   2. 配置不再通过 DOM 事件广播：只有已武装页面且配置真的变化时才 `dv:s` 热更新；
+ *      删除 `dv:r` / `dv:ping` 通道，页面无法用固定事件名探测或自武装。
+ *   3. 替换函数用 Proxy 包住原生函数：没有 prototype、不可 new、跨 realm 的 toString
+ *      只返回 [native code]；Proxy 不可用时回退 getter 生成的无 prototype 函数。
+ *   4. `isTrusted` 的 getOwnPropertyDescriptor 原样转发；重复 addEventListener 去重；
+ *      hotkeys 只吞 F5/F11/F12/Ctrl+R/Ctrl+W；window.blur / resume 纳入过滤。
+ *   5. 全屏 / 指针锁事件异步派发；preventDefault / returnValue 只对真实事件生效。
  * ========================================================================= */
 (function () {
   'use strict';
@@ -38,7 +37,6 @@
   ];
 
   var DEFAULTS = {
-    arming: true,          // 总闸（agent 判定本站启用后才真正武装）
     visibility: true,
     focusEvents: true,
     fullscreen: true,
@@ -50,11 +48,11 @@
     shortcut: true,
     hotkeys: true,
     blockEscape: false,
-    workerTimers: true,    // v2 默认开启：后台标签页被节流本身就是“你没在看”的证据
+    workerTimers: true,    // 后台标签页被节流本身就是“你没在看”的证据
     rafGuard: true,
     hud: false,
     pointerLock: true,
-    exposeApi: false       // v2 默认关闭：window.__DFG_HOOK__ 不再默认存在
+    exposeApi: false       // window.__DFG_HOOK__ 不再默认存在
   };
 
   var cfg = {};
@@ -63,40 +61,42 @@
   }
 
   var ARMED = false;
-  var TOKEN = '';
   /* 存储项名字每个安装都不一样（agent 随机生成），hook 靠“值的形状”认领它。
-     这样页面即使读了源码，也无法用固定 key 名去扫描或探测。 */
+     页面仍然可以通过 Object.keys / storage[key] 看到它（已知边界，见 README）。 */
   var MARKER_KEY = null;
   var STATS = {};
 
-  /* ============================ 1. 同步配置（零时差武装） ============================ */
-  /* 首次加载时，marker 是 agent 在 hook 启动之后才写进 sessionStorage 的，
-     启动阶段的扫描看不到它；页面脚本随后就能枚举到一个 k<8hex> 的可疑键，
-     既没被 hideMarker 隐藏，也躲不过 Object.keys/遍历。
-     收到配置后再认领一次，把它一并隐藏。 */
+  /* ============================ 1. 同步配置（marker 驱动） ============================ */
+  /* hook 在 document_start 同步读取同源 localStorage（旧版 sessionStorage 兼容）。
+     读不到“已武装”的 marker 就返回，不修改任何页面 API。 */
   var NATIVE_STORAGE = (function () {
     try { return { key: Storage.prototype.key, get: Storage.prototype.getItem }; } catch (e) { return null; }
   })();
 
   function adoptMarker() {
     if (MARKER_KEY || !NATIVE_STORAGE) { return; }
-    try {
-      var s = sessionStorage;
-      for (var i = 0, n = s.length; i < n; i++) {
-        var k = null;
-        try { k = NATIVE_STORAGE.key.call(s, i); } catch (e1) { k = null; }
-        if (!k || !/^k[0-9a-f]{8}$/.test(k)) { continue; }
-        var v = null;
-        try { v = NATIVE_STORAGE.get.call(s, k); } catch (e2) { v = null; }
-        if (decodeMarker(v)) { MARKER_KEY = k; return; }
-      }
-    } catch (e3) {}
+    var stores = [];
+    try { stores.push(localStorage); } catch (e0) {}
+    try { stores.push(sessionStorage); } catch (e1) {}
+    for (var si = 0; si < stores.length; si++) {
+      var s = stores[si];
+      try {
+        for (var i = 0, n = s.length; i < n; i++) {
+          var k = null, v = null;
+          try { k = NATIVE_STORAGE.key.call(s, i); } catch (e2) { k = null; }
+          if (!k || !/^k[0-9a-f]{8}$/.test(k)) { continue; }
+          try { v = NATIVE_STORAGE.get.call(s, k); } catch (e3) { v = null; }
+          if (decodeMarker(v)) { MARKER_KEY = k; return; }
+        }
+      } catch (e4) {}
+    }
   }
 
   function decodeMarker(raw) {
     if (typeof raw !== 'string' || !raw) { return null; }
     var bar = raw.indexOf('|');
     var head = bar < 0 ? raw : raw.substring(0, bar);
+    // token 只保留给旧版 marker 兼容；新格式不再带 token（它不是秘密）
     var token = bar < 0 ? '' : raw.substring(bar + 1);
     if (head.length !== KEYS.length + 1) { return null; }
     var flag = head.charAt(0);
@@ -111,31 +111,78 @@
     return out;
   }
 
-  try {
-    var boot = null;
-    var st = sessionStorage;
-    for (var si = 0, sn = st.length; si < sn; si++) {
-      var sk = null, sv = null;
-      try { sk = st.key(si); } catch (e1) { sk = null; }
-      if (!sk) { continue; }
-      try { sv = st.getItem(sk); } catch (e2) { sv = null; }
-      var parsed = decodeMarker(sv);
-      if (parsed) { MARKER_KEY = sk; boot = parsed; break; }
-    }
-    if (boot) {
-      ARMED = boot.armed;
-      TOKEN = boot.token;
-      for (var bk in boot.cfg) {
-        if (Object.prototype.hasOwnProperty.call(cfg, bk)) { cfg[bk] = !!boot.cfg[bk]; }
+  var boot = null;
+  function scanMarkerStore(store) {
+    if (!store) { return null; }
+    try {
+      for (var i = 0, n = store.length; i < n; i++) {
+        var k = null, v = null;
+        try { k = store.key(i); } catch (e1) { k = null; }
+        if (!k) { continue; }
+        try { v = store.getItem(k); } catch (e2) { v = null; }
+        var m = decodeMarker(v);
+        if (m) { MARKER_KEY = k; return m; }
       }
+    } catch (e3) {}
+    return null;
+  }
+
+  /* 新格式写在 localStorage（同源标签共享，新标签也能在 document_start 武装）；
+     旧版写在 sessionStorage 的随机键，保留读取以便平滑升级。 */
+  try { boot = scanMarkerStore(localStorage); } catch (e) {}
+  if (!boot) { try { boot = scanMarkerStore(sessionStorage); } catch (e) {} }
+  if (boot) {
+    ARMED = boot.armed;
+    for (var bk in boot.cfg) {
+      if (Object.prototype.hasOwnProperty.call(cfg, bk)) { cfg[bk] = !!boot.cfg[bk]; }
     }
-  } catch (e) {}
+  }
+
+  /* 没有“已武装”的 marker 就什么都不做：
+     - 未启用站点完全看不到补丁，也不能被页面的 dv:s 自武装；
+     - 首次启用站点时由 agent 先写 marker，刷新后这里才武装。 */
+  if (!ARMED) { return; }
 
   /* ============================ 2. 原生性伪装 ============================ */
   var NATIVE_FN = new WeakSet();
   var nativeToString = Function.prototype.toString;
 
-  function mimic(fn, ref) {
+  /* 原生 DOM 方法/访问器是“没有 prototype、不能被 new”的函数。
+     优先用 Proxy 包住原生函数：
+       · toString 跨 realm 也只返回 "[native code]"，不会泄露实现源码；
+       · 没有 prototype、不可 new，name/length 直接来自原生函数。
+     Proxy 不可用时退回 getter 语法生成的函数（同样没有 prototype，
+     但跨 realm 的 native toString 能读到实现源码，属于降级路径）。 */
+  var GETTER_BORN = (function () {
+    try {
+      return Object.getOwnPropertyDescriptor({ get x() { return 1; } }, 'x').get;
+    } catch (e) { return null; }
+  })();
+  var PROXY_OK = (function () {
+    try { return typeof new Proxy(function () {}, {}) === 'function'; } catch (e) { return false; }
+  })();
+
+  function noProto(impl) {
+    if (!GETTER_BORN) { return impl; }
+    try {
+      return Object.getOwnPropertyDescriptor({
+        get x() { return impl.apply(this, arguments); }
+      }, 'x').get;
+    } catch (e) { return impl; }
+  }
+
+  function mimic(impl, ref) {
+    var fn = null;
+    var sameRealm = false;
+    try { sameRealm = !!ref && (ref instanceof Function); } catch (e) { sameRealm = false; }
+    if (PROXY_OK && sameRealm) {
+      try {
+        fn = new Proxy(ref, {
+          apply: function (target, thisArg, args) { return impl.apply(thisArg, args); }
+        });
+      } catch (e) { fn = null; }
+    }
+    if (!fn) { fn = noProto(impl); }
     try { NATIVE_FN.add(fn); } catch (e) {}
     if (ref) {
       try { Object.defineProperty(fn, 'name', { value: ref.name, configurable: true }); } catch (e2) {}
@@ -250,9 +297,9 @@
         },
         has: function (t, k) { return k === 'isTrusted' ? true : (k in t); },
         getOwnPropertyDescriptor: function (t, k) {
-          if (k === 'isTrusted') {
-            return { value: true, writable: false, enumerable: true, configurable: false };
-          }
+          /* 真实事件的 isTrusted 是实例上的不可配置访问器；返回数据描述符会
+             违反 Proxy 不变量并抛 TypeError。这里必须原样转发。
+             页面仍可通过 descriptor.get.call(e) 读到 false —— 属于已知边界。 */
           return Object.getOwnPropertyDescriptor(t, k);
         }
       });
@@ -290,7 +337,15 @@
       return function () { return (ARMED && cfg.visibility) ? false : nativeGet.call(this); };
     });
     overrideMethod(Document.prototype, 'hasFocus', function (nativeFn) {
-      return function hasFocus() { return (ARMED && cfg.visibility) ? true : nativeFn.apply(this, arguments); };
+      return function hasFocus() {
+        return (ARMED && (cfg.visibility || cfg.focusEvents)) ? true : nativeFn.apply(this, arguments);
+      };
+    });
+    overrideMethod(W, 'blur', function (nativeFn) {
+      return function blur() {
+        if (ARMED && cfg.focusEvents) { return undefined; }
+        return nativeFn.apply(this, arguments);
+      };
     });
   } catch (e) {}
 
@@ -336,8 +391,10 @@
     function noopExit(nativeFn) {
       return function () {
         if (ARMED && cfg.fullscreen) {
-          lastFsEl = lastFsEl || doc.documentElement;
-          return Promise.resolve();
+          /* 真的进入过假全屏才拦截退出；从未请求过时保持原生语义
+             （避免页面在没进全屏时调用 exitFullscreen 反而“被进入全屏”）。 */
+          if (lastFsEl) { return Promise.resolve(); }
+          return nativeFn.apply(this, arguments);
         }
         return nativeFn.apply(this, arguments);
       };
@@ -349,7 +406,13 @@
     function announce(type) {
       var ev = makeEvent(type);
       if (!ev) { return; }
-      try { doc.dispatchEvent(ev); } catch (e) {}
+      /* 原生 fullscreenchange 是异步派发；同步派发会让页面在
+         requestFullscreen() 的下一行就观察到事件，形成指纹。 */
+      try {
+        Promise.resolve().then(function () { try { doc.dispatchEvent(ev); } catch (e) {} });
+      } catch (e) {
+        try { doc.dispatchEvent(ev); } catch (e2) {}
+      }
     }
 
     function patchRequest(proto, prop) {
@@ -450,7 +513,11 @@
         if (ARMED && cfg.pointerLock) {
           lastLockEl = this || doc.documentElement;
           var ev = makeEvent('pointerlockchange');
-          if (ev) { try { doc.dispatchEvent(ev); } catch (e) {} }
+          if (ev) {
+            try {
+              Promise.resolve().then(function () { try { doc.dispatchEvent(ev); } catch (e) {} });
+            } catch (e) { try { doc.dispatchEvent(ev); } catch (e2) {} }
+          }
           return Promise.resolve();
         }
         return nativeFn.apply(this, arguments);
@@ -475,6 +542,7 @@
     webkitvisibilitychange: { key: 'visibility' },
     mozvisibilitychange:   { key: 'visibility' },
     freeze:                { key: 'visibility' },
+    resume:                { key: 'visibility', docOnly: true },
     /* 焦点：只处理窗口/文档级 */
     blur:                  { key: 'focusEvents', docOnly: true },
     focus:                 { key: 'focusEvents', docOnly: true },
@@ -492,10 +560,11 @@
     beforeunload:          { key: 'leaveGuard' },
     unload:                { key: 'leaveGuard' },
     pagehide:              { key: 'leaveGuard' },
-    /* 防作弊页的按键封锁：文档捕获阶段 */
-    keydown:               { key: 'hotkeys', docOnly: true, captureOnly: true },
-    keyup:                 { key: 'hotkeys', docOnly: true, captureOnly: true },
-    keypress:              { key: 'hotkeys', docOnly: true, captureOnly: true },
+    /* 防作弊页的按键封锁：文档捕获阶段，只吞掉会被记违规的那几个键；
+       其它按键照常送达（很多应用用 document 捕获做快捷键/输入）。 */
+    keydown:               { key: 'hotkeys', docOnly: true, captureOnly: true, guardedKey: true },
+    keyup:                 { key: 'hotkeys', docOnly: true, captureOnly: true, guardedKey: true },
+    keypress:              { key: 'hotkeys', docOnly: true, captureOnly: true, guardedKey: true },
     /* 指针锁定 */
     pointerlockchange:     { key: 'pointerLock' },
     pointerlockerror:      { key: 'pointerLock' }
@@ -508,6 +577,16 @@
   function isCapture(options) {
     if (typeof options === 'boolean') { return options; }
     return !!(options && options.capture);
+  }
+
+  /* 只有这些键会被“隐藏”：F5 / F11 / F12 / Ctrl+R / Ctrl+W。
+     其它键（比如普通输入）照常送达 document 捕获监听器。 */
+  function isGuardedKey(ev) {
+    var k = '';
+    try { k = String(ev.key || ''); } catch (e) { return false; }
+    if (k === 'F5' || k === 'F11' || k === 'F12') { return true; }
+    if (ev.ctrlKey && !ev.altKey && !ev.metaKey && /^(r|w)$/i.test(k)) { return true; }
+    return false;
   }
 
   // 返回 true = 放行（页面处理器照常执行）；false = 吞掉这条真实事件
@@ -523,6 +602,7 @@
     if (!cfg[r.key]) { return true; }
     if (r.docOnly && !isDocLevel(target)) { return true; }
     if (r.captureOnly && !capture) { return true; }
+    if (r.guardedKey && !isGuardedKey(ev)) { return true; }
     if (r.geo) {
       var rt = null;
       try { rt = ev.relatedTarget; } catch (e) {}
@@ -549,6 +629,14 @@
   var REG = new WeakMap();
 
   function regKey(type, capture) { return type + '|' + (capture ? '1' : '0'); }
+
+  function getRemembered(target, key, listener) {
+    try {
+      var bucket = REG.get(target);
+      var map = bucket && bucket[key];
+      return map ? (map.get(listener) || null) : null;
+    } catch (e) { return null; }
+  }
 
   function remember(target, key, listener, wrapper) {
     try {
@@ -581,14 +669,25 @@
         var target = this;
         var capture = isCapture(options);
         var ltype = type.toLowerCase();
+        var key = regKey(ltype, capture);
+        var once = !!(options && typeof options === 'object' && options.once);
+        var existing = getRemembered(target, key, listener);
+        if (existing) {
+          /* 原生对同一 (type, listener, capture) 的重复注册是 no-op。
+             复用同一个 wrapper：仍在注册状态时 add 不会重复；
+             once 已触发 / signal 已 abort 时，这次 add 正好重新挂上。 */
+          return nativeAdd.call(target, type, existing, options);
+        }
         var wrapper = function (ev) {
           if (!shouldPass(ltype, ev, this, capture)) { return; }
-          return callListener(listener, this, deliver(ev));
+          var r = callListener(listener, this, deliver(ev));
+          if (once) { forget(target, key, listener); }
+          return r;
         };
         if (typeof listener === 'function') {
           try { Object.defineProperty(wrapper, 'name', { value: listener.name || '', configurable: true }); } catch (e0) {}
         }
-        remember(target, regKey(ltype, capture), listener, wrapper);
+        remember(target, key, listener, wrapper);
         return nativeAdd.call(target, type, wrapper, options);
       }
     } catch (e) {}
@@ -701,7 +800,7 @@
   var nativePreventDefault = Event.prototype.preventDefault;
   Event.prototype.preventDefault = mimic(function preventDefault() {
     try {
-      if (ARMED) {
+      if (ARMED && isTrustedOf(this)) {
         var t = this.type;
         if (cfg.clipboard && (t === 'contextmenu' || t === 'copy' || t === 'cut' || t === 'paste' ||
             t === 'selectstart' || t === 'dragstart' || t === 'beforecopy' || t === 'beforecut' ||
@@ -729,7 +828,7 @@
         get: nativeReturnValue.desc.get,
         set: mimic(function (v) {
           try {
-            if (ARMED && v === false) {
+            if (ARMED && isTrustedOf(this) && v === false) {
               var t = this.type;
               if (cfg.clipboard && /^(contextmenu|copy|cut|paste|selectstart|dragstart)$/.test(t)) { return; }
               if (cfg.leaveGuard && /^(beforeunload|unload|pagehide)$/.test(t)) { return; }
@@ -948,6 +1047,7 @@
     var rseq = 0;
     var queue = Object.create(null);
     var ticker = null;
+    var workerFailed = false;
 
     function hiddenNow() {
       try { return NATIVE_HIDDEN ? !!NATIVE_HIDDEN.call(doc) : false; } catch (e) { return false; }
@@ -956,7 +1056,20 @@
       try { return (W.performance && W.performance.now) ? W.performance.now() : Date.now(); } catch (e) { return Date.now(); }
     }
     function ensureTicker() {
-      if (ticker) { return ticker; }
+      if (workerFailed) { return null; }
+      if (ticker) {
+        /* 上一轮队列清空后 stopTicker() 只发了 'stop'，ticker 仍保留；
+           这里每次重新申请时补发 'start'，否则后台 rAF 永远不会恢复。 */
+        try {
+          ticker.postMessage('start');
+        } catch (e) {
+          try { ticker.terminate(); } catch (e2) {}
+          ticker = null;
+          workerFailed = true;
+          return null;
+        }
+        return ticker;
+      }
       try {
         var src = '"use strict";var t=null;onmessage=function(e){' +
           'if(e.data==="start"){if(!t){t=setInterval(function(){postMessage(1)},16)}}' +
@@ -964,8 +1077,19 @@
         var url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
         ticker = new Worker(url);
         ticker.onmessage = flush;
+        ticker.onerror = function (ev) {
+          try { if (ev && ev.preventDefault) { ev.preventDefault(); } } catch (e0) {}
+          workerFailed = true;
+          try { ticker.terminate(); } catch (e1) {}
+          ticker = null;
+          /* CSP / Worker 失败：把已排队的回调先执行一次，之后回退原生 rAF */
+          try { flush(); } catch (e2) {}
+        };
         ticker.postMessage('start');
-      } catch (e) { ticker = null; }
+      } catch (e) {
+        workerFailed = true;
+        ticker = null;
+      }
       return ticker;
     }
     function stopTicker() {
@@ -989,13 +1113,16 @@
     try {
       W.requestAnimationFrame = mimic(function requestAnimationFrame(cb) {
         if (typeof cb !== 'function') { return nRaf.call(W, cb); }
-        if (!(ARMED && cfg.rafGuard) || !hiddenNow()) {
+        if (!(ARMED && cfg.rafGuard) || !hiddenNow() || workerFailed) {
           return nRaf.call(W, function (ts) { cb(ts); });
         }
         rseq = (rseq + 1) % 100000000;
         var id = RAF_BASE + rseq;
         queue[id] = cb;
-        ensureTicker();
+        if (!ensureTicker()) {
+          delete queue[id];
+          return nRaf.call(W, function (ts) { cb(ts); });
+        }
         return id;
       }, nRaf);
       W.cancelAnimationFrame = mimic(function cancelAnimationFrame(id) {
@@ -1108,8 +1235,8 @@
         if (Object.prototype.hasOwnProperty.call(cfg, k)) { cfg[k] = !!next[k]; }
       }
     }
-    if (typeof armed === 'boolean') { ARMED = armed; }
-    else { ARMED = !!cfg.arming; }
+    /* 不再回退到 cfg.arming：没有明确 armed === true 就不武装。 */
+    ARMED = armed === true;
 
     if (ARMED) { adoptMarker(); hideMarker(); }
     if (ARMED && cfg.workerTimers) { installWorkerTimers(); }
@@ -1119,7 +1246,7 @@
   }
 
   var API = {
-    version: 2,
+    version: 3,
     arm: function (next, armed) { applyConfig(next, armed !== false); },
     state: function () { return { armed: ARMED, cfg: cfg, blocked: STATS }; }
   };
@@ -1136,67 +1263,48 @@
     } catch (e) {}
   }
 
+  var liveListener = null;
+
   function applyPacked(s) {
     var m = decodeMarker(s);
     if (!m) { return; }
-    try { ARMED = m.armed; } catch (e) {}
+    ARMED = m.armed;
     for (var k in m.cfg) {
       if (Object.prototype.hasOwnProperty.call(cfg, k)) { cfg[k] = !!m.cfg[k]; }
     }
-    if (m.token) { TOKEN = m.token; }
     if (ARMED) { adoptMarker(); hideMarker(); }
     if (ARMED && cfg.workerTimers) { installWorkerTimers(); }
     if (cfg.rafGuard) { installRafGuard(); }
+    if (!ARMED && liveListener) {
+      /* 站点被关闭后，当前页面（已装好的补丁）不再接受页面派发的 dv:s，
+         避免页面在关闭后把自己重新武装。重新启用会在弹窗里触发刷新。 */
+      try { nativeRemove.call(doc, 'dv:s', liveListener, true); } catch (e) {}
+      liveListener = null;
+    }
     syncApi();
     renderHud();
   }
 
-  // 静态通道（首次加载用）+ 带随机 token 的通道（稳态用，页面猜不到名字）
+  /* 仅接受 agent 下发的、marker 形状的字符串；
+     不再接受 detail.cfg / detail.armed 这种页面可伪造的对象形式。
+     监听器只在启动时已武装的页面注册（未启用站点在顶部就 return 了）。 */
   var CH_S = 'dv:s';
-  var CH_P = 'dv:ping';
-  function chanList(base) {
-    var out = [base];
-    if (TOKEN) { out.push('dv:' + TOKEN + ':' + (base === CH_S ? 's' : 'p')); }
-    return out;
-  }
-
   try {
-    chanList(CH_S).forEach(function (name) {
-      nativeAdd.call(doc, name, function (ev) {
-        /* Firefox：content script 派发的 detail 可能是扩展 compartment 的对象，
-           直接读属性会抛 “Permission denied”。这里统一 try/catch，并兼容字符串负载。 */
-        var s = '', nextCfg = null, nextArmed = null;
-        try {
-          var d = (ev && ev.detail) || {};
-          if (typeof d === 'string') { s = d; }
-          else { s = (typeof d.s === 'string') ? d.s : ''; nextCfg = d.cfg; nextArmed = d.armed; }
-        } catch (e0) {}
-        if (s) { applyPacked(s); }
-        /* 只有真正读到负载才应用：detail 读不出来时（Firefox 权限拒绝等）
-           不能落到 applyConfig(null,null) —— 那会按 cfg.arming 直接把站点武装，
-           等于给用户没启用的站点开启了保护。 */
-        else if (nextCfg || typeof nextArmed === 'boolean') { applyConfig(nextCfg, nextArmed); }
-      }, true);
-    });
-    chanList(CH_P).forEach(function (name) {
-      nativeAdd.call(doc, name, function () {
-        var ev;
-        try {
-          ev = new CustomEvent(TOKEN ? 'dv:' + TOKEN + ':r' : 'dv:r', { detail: { armed: ARMED } });
-        } catch (e) { return; }
-        try { doc.dispatchEvent(ev); } catch (e2) {}
-      }, true);
-    });
+    liveListener = function (ev) {
+      var s = '';
+      try {
+        var d = (ev && ev.detail) || {};
+        if (typeof d === 'string') { s = d; }
+        else if (typeof d.s === 'string') { s = d.s; }
+      } catch (e0) {}
+      if (s) { applyPacked(s); }
+    };
+    nativeAdd.call(doc, CH_S, liveListener, true);
   } catch (e) {}
 
-  // 首次武装：标记里已经有完整配置时，这里不需要任何异步
-  if (ARMED) {
-    hideMarker();
-    if (cfg.workerTimers) { installWorkerTimers(); }
-    if (cfg.rafGuard) { installRafGuard(); }
-  }
+  // 启动时 marker 已经给出完整配置，这里只做一次性的补丁安装
+  hideMarker();
+  if (cfg.workerTimers) { installWorkerTimers(); }
+  if (cfg.rafGuard) { installRafGuard(); }
   syncApi();
-
-  // 通知可能已就绪的 agent：请把配置下发给我
-  try { doc.dispatchEvent(new CustomEvent(CH_P)); } catch (e) {}
 })();
