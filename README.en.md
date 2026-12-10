@@ -8,7 +8,7 @@ Useful when you need to use other tools next to a page that watches tab focus
 
 - No background service, **no network access**, only `storage` + `tabs` permissions
 - Disabled by default; enable per site from the popup
-- 16 individually switchable modules, three layers of self-tests
+- 17 individually switchable modules, three layers of self-tests
 
 ## Install
 
@@ -68,7 +68,7 @@ only while the page is natively hidden and automatically falls back to native ti
 
 ```bash
 npm run check          # syntax + module-table/version consistency
-npm test               # 64 assertions against a fake DOM
+npm test               # 79 hook + 15 agent + 10 popup assertions
 npm run verify         # real Chrome probe (hook + agent), prints what the page can see
 npm run verify:native  # same probe with no injection, as a native baseline
 npm run serve          # http://127.0.0.1:8123/tests/detector.html (17 checks)
@@ -79,18 +79,30 @@ npm run serve          # http://127.0.0.1:8123/tests/detector.html (17 checks)
 - Server-side analysis, camera/mic/screen-share, native clients, cross-origin iframes you have not
   enabled, and deliberate timing measurements are out of scope — this only shapes what the page's own
   JavaScript can observe.
-- The marker is page-readable through `Object.keys` / `storage[key]` (the value is the armed flag plus
-  the 16-bit module map), and a page that knows the format can plant a marker-shaped value; on the next
-  load the hook may arm briefly until the agent writes a `0` marker. Avoiding that requires injecting
-  the config from the extension side (service worker + `chrome.scripting`).
+- The marker is page-readable through `Object.keys` / `storage[key]` (v3 is `dg` + 12 hex, encoding
+  the armed flag plus the 17-bit module map). The encoding is only obfuscation: the algorithm is in
+  the public source and the 17 bits can be brute-forced. Since 1.4.4 the agent removes foreign/stale
+  marker keys on every apply (keeping only the current `mkey`; removing all when disabled), so an old
+  install or a page-planted `0` marker cannot disable a site permanently — but the first load that
+  cleans it can still be unarmed, and a page that keeps clearing storage after the agent can win.
 - On an enabled site the page can listen for `dv:s` events when the popup changes modules or disables
   the site; normal page loads do not broadcast config.
+- Wildcard sites use a small SLD heuristic. `educoder.net` is fine, but `foo.github.io` is guessed as
+  `*.github.io`; since 1.4.4 the popup has an editable base-domain field, so enter `foo.github.io`
+  instead. An exact site entry set to `false` always wins over a wildcard.
+- Multi-screen spoofing is partial: `screen.isExtended` is false while armed, but
+  `availWidth/Height/Left/Top` and `screenLeft/Top` are only changed after a faked fullscreen request;
+  `screen.width` is the current monitor, not necessarily the primary one; Firefox may lack
+  `isExtended`/`availLeft`.
+- `fsEvent=false` means pages that rely on `fullscreenchange` to set their `isFullscreen` state will
+  stay "not fullscreen" even though `fullscreenElement` is non-null.
 - Cross-realm `toString` of a Proxy-wrapped native function returns `function () { [native code] }`
   (no source, but no function name either). `descriptor.get.call(event)` still reads `isTrusted === false`.
 - Firefox does not support `match_origin_as_fallback`, so same-origin `blob:` / `data:` frames can
   still observe the real visibility state there; Chrome covers them.
 - The first load after enabling a site is unprotected until the popup auto-reloads it; a site opened
-  directly without a previously written marker needs one manual reload.
+  directly without a previously written marker (or after an old-install marker was cleaned) needs one
+  extra reload.
 - Prototype introspection still wins eventually: a page can diff `Object.getOwnPropertyNames` and
   function identity against a clean iframe. That is the ceiling of any main-world injection.
 - Pure-CSS `:fullscreen` rules will not apply, because the real browser fullscreen state never

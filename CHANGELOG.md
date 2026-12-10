@@ -1,5 +1,47 @@
 # 更新日志
 
+## 1.4.4
+
+这一版修 1.4.0–1.4.3 的 marker 清理漏洞，并把 1.4.3 的通配符/多屏边界补上。
+
+### 修复
+
+- **stale / 外来 marker 不再能永久让已启用站点失效**：1.4.3 的 agent 只清
+  `sessionStorage`、只认旧明文，localStorage 里另一个 key 的 0 marker 会一直排在前面，
+  hook 每次都在 `document_start` 读到它直接返回。
+  1.4.4 起 agent 每次 `apply` 扫描 local + session：
+  - 已启用：保留当前 `mkey`，删掉其他 `k<8hex>` / `__vs` / `__dfh` marker；
+  - 未启用：全删（含当前 `mkey`）；
+  - 非 marker 形状的页面数据不动。
+  - marker 识别统一为 hook 的 `decodeMarker`（v3 `dg` / v2 `dg` / legacy 8–17 位），
+    `findMarker()` 和 `dfg:status.markerArmed` 也改用解码结果，不再只看 `charAt(0)==='1'`。
+  - 配置热更新改用“解码后的配置是否真的变化”判断，v2→v3 / legacy→v3 同配置不会多发一次 `dv:s`。
+  - 旧安装残留的第一次加载仍可能错过 `document_start`（hook 已返回），但 agent 会清掉旧 key；
+    刷新一次后正常武装，不再永久失效。
+- **hook 的 marker 键名过滤**：只认 `k<8hex>` 与 `__vs`/`__dfh`，页面随便写一个 `stalekey` 不再能影响武装；
+  agent 清理也只动这些键，避免把页面自己的 17 位数据当 marker 误删。
+- **通配符基础域名可编辑**：1.4.3 的 SLD 启发式会把 `foo.github.io` 猜成 `*.github.io`、
+  `foo.gob.mx` 猜成 `*.gob.mx`，一键“含所有子域”会覆盖不相关站点。弹窗新增基础域名输入框，
+  默认值仍是 SLD 猜测，但可以改成 `foo.github.io`；`siteOn`/`render` 也会识别用户已经存下的自定义通配键。
+  精确站点项为 `false` 仍然优先关闭。
+- **`screen.isExtended` 不再依赖 fullscreen 模块**：武装时恒为 false；此前关掉「全屏状态」模块会把副屏暴露出来。
+- **多屏剩余边界写进 README**：`avail*`/`screenLeft` 只在假全屏后改；`screen.width` 是当前屏；
+  Firefox 可能没有 `isExtended`/`availLeft`。
+- **marker 编码的说明纠正**：`dg` 是固定 XOR + 校验，源码公开，页面可以解码或枚举 2^17；
+  它只降低可读性，不是机密性。README/更新日志不再把它写成“页面读不出配置”。
+
+### 测试 / 工程
+
+- `tools/agent-smoke.js`：新增 15 项 agent 单测（stale/legacy/session 清理、非 marker 数据保留、
+  v2→v3、配置变化只发一次 `dv:s`、v3 status、通配符命中/精确 false/端口/`badexample.com`）。
+- `tools/hook-smoke.js` 从 73 扩到 **79 项**（非 marker 键名、`k<8hex>`、8 位旧明文、
+  `isExtended` 与 fullscreen 解耦、`fsEvent=false` 不补发事件）。
+- `tools/config-sync.js` 新增 `MARKER_KEY_RE` 与 legacy 8–17 位一致性校验。
+- `tools/popup-smoke.js`：新增 10 项弹窗单测（默认 SLD、自定义基础域名、写入 sites、精确站点优先级、刷新当前标签）。
+- `npm test` 现在跑 hook 79 + agent 15 + popup 10；`npm run check` 覆盖两个新测试文件。
+- Chrome 127 / Firefox 161 真机 17/17；对抗场景：旧 stale 0 第一次加载清理、第二次刷新武装；
+  正常已启用页 F5 仍被吞；精确 false 压过通配；`badexample.com` 不误伤。
+
 ## 1.4.3
 
 针对头歌（Educoder）那类考试客户端补三块能力。

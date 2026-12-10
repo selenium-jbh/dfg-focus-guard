@@ -119,11 +119,56 @@
     return '*.' + parts.slice(-take).join('.');
   }
 
+  function hostname() {
+    var h = currentHost || '';
+    var i = h.indexOf(':');
+    return (i < 0 ? h : h.substring(0, i)).toLowerCase();
+  }
+
+  function wildcardMatches(key, name) {
+    if (!name || typeof key !== 'string' || key.length < 3) { return false; }
+    if (key.charAt(0) !== '*' || key.charAt(1) !== '.') { return false; }
+    var base = key.substring(2).toLowerCase();
+    if (!base) { return false; }
+    return name === base || (name.length > base.length + 1 &&
+      name.slice(-(base.length + 1)) === '.' + base);
+  }
+
+  /* UI 上展示/编辑的是“当前 host 实际命中的那条通配项”：
+     优先最具体的一条；只看 true，false 项交给精确站点开关处理。 */
+  function storedWildcardKey() {
+    var name = hostname();
+    if (!name) { return ''; }
+    var best = '';
+    for (var k in store.sites) {
+      if (!Object.prototype.hasOwnProperty.call(store.sites, k)) { continue; }
+      if (!store.sites[k] || !wildcardMatches(k, name)) { continue; }
+      if (!best || k.length > best.length) { best = k; }
+    }
+    return best;
+  }
+
+  function normalizeBase(s) {
+    s = String(s || '').trim().toLowerCase().replace(/^\*\./, '').replace(/\.+$/, '');
+    if (!s || s.length > 253 || !/^[a-z0-9][a-z0-9.-]*$/.test(s) || s.indexOf('..') >= 0) { return ''; }
+    return s;
+  }
+
+  function defaultWildcardBase() {
+    var wk = wildcardKey();
+    return wk ? wk.substring(2) : '';
+  }
+
   function siteOn() {
     if (!currentHost) { return false; }
-    if (Object.prototype.hasOwnProperty.call(store.sites, currentHost)) { return !!store.sites[currentHost]; }
-    var wk = wildcardKey();
-    if (wk && Object.prototype.hasOwnProperty.call(store.sites, wk)) { return !!store.sites[wk]; }
+    if (Object.prototype.hasOwnProperty.call(store.sites, currentHost)) {
+      return !!store.sites[currentHost];
+    }
+    var name = hostname();
+    for (var k in store.sites) {
+      if (!Object.prototype.hasOwnProperty.call(store.sites, k)) { continue; }
+      if (store.sites[k] && wildcardMatches(k, name)) { return true; }
+    }
     return !!DEFAULT_SITES[currentHost];
   }
 
@@ -139,15 +184,21 @@
     $('host').textContent = currentHost ||
       (currentIsFile ? 'file://（由下方「文件页面自动启用」控制）' : '当前页面不支持（chrome:// 等）');
 
-    var wk = wildcardKey();
+    var wk = storedWildcardKey();
+    var wcBase = wk ? wk.substring(2) : defaultWildcardBase();
     var wcEl = $('wildcard');
+    var wcInput = $('wildcard-base');
+    if (wcInput) {
+      wcInput.disabled = !currentHost;
+      wcInput.value = wcBase || '';
+    }
     if (wcEl) {
-      wcEl.disabled = !wk;
+      wcEl.disabled = !currentHost;
       wcEl.checked = !!(wk && store.sites[wk]);
     }
     var wcHint = $('wildcard-hint');
     if (wcHint) {
-      wcHint.textContent = wk ? ('含所有子域 ' + wk) : '含所有子域（当前页面不适用）';
+      wcHint.textContent = wcBase ? ('含所有子域 *.' + wcBase) : '含所有子域（当前页面不适用）';
     }
 
     MODULES.forEach(function (m) {
@@ -241,15 +292,35 @@
           save({ sites: sites }, true);
         });
 
-        $('wildcard').addEventListener('change', function () {
-          var wk = wildcardKey();
-          if (!wk) { return; }
-          var on = $('wildcard').checked;
+        function applyWildcard(on) {
+          var input = $('wildcard-base');
+          var base = normalizeBase(input ? input.value : '');
+          if (!base) {
+            if ($('wildcard')) { $('wildcard').checked = false; }
+            render();
+            return;
+          }
+          var newKey = '*.' + base;
           var sites = Object.assign({}, store.sites);
-          sites[wk] = on;
-          /* 主域跟着改，避免“精确项关了、通配项开着”这种自相矛盾的状态 */
-          if (currentHost) { sites[currentHost] = on; }
+          var oldKey = storedWildcardKey();
+          if (oldKey && oldKey !== newKey) { sites[oldKey] = false; }
+          sites[newKey] = !!on;
+          /* 主域/当前 host 跟着改，避免“精确项关了、通配项开着”这种自相矛盾的状态 */
+          if (currentHost) { sites[currentHost] = !!on; }
           save({ sites: sites }, true);
+        }
+
+        $('wildcard').addEventListener('change', function () {
+          applyWildcard($('wildcard').checked);
+        });
+
+        $('wildcard-base').addEventListener('change', function () {
+          var base = normalizeBase(this.value);
+          if ($('wildcard').checked) { applyWildcard(true); return; }
+          var hint = $('wildcard-hint');
+          if (hint) {
+            hint.textContent = base ? ('含所有子域 *.' + base) : '通配符基础域名无效';
+          }
         });
 
         $('reload').addEventListener('click', function () {
