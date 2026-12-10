@@ -586,6 +586,11 @@
     try { k = String(ev.key || ''); } catch (e) { return false; }
     if (k === 'F5' || k === 'F11' || k === 'F12') { return true; }
     if (ev.ctrlKey && !ev.altKey && !ev.metaKey && /^(r|w)$/i.test(k)) { return true; }
+    /* 监考页普遍把“打开开发者工具 / 后退”同样记成违规（exam 站就是这么写的）：
+       Ctrl+Shift+I/J/C/K 与 Alt+←/→。1.4.0 收窄名单时漏了这几个，
+       按下去会把真实事件漏给页面，直接记一次违规。 */
+    if (ev.ctrlKey && ev.shiftKey && !ev.altKey && /^(i|j|c|k)$/i.test(k)) { return true; }
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey && /^(arrowleft|arrowright)$/i.test(k)) { return true; }
     return false;
   }
 

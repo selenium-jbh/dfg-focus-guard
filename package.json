@@ -1,6 +1,6 @@
 {
   "name": "dfg-focus-guard",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "description": "A Manifest V3 extension that makes pages believe the tab is visible, focused and still in fullscreen.",
   "license": "MIT",
