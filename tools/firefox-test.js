@@ -299,7 +299,7 @@ async function main() {
       script: 'var out = []; try {' +
         '  for (var i = 0; i < localStorage.length; i++) {' +
         '    var k = localStorage.key(i); var v = localStorage.getItem(k);' +
-        '    if (/^[01][01]{16}/.test(String(v || ""))) { out.push(String(v)); }' +
+        '    if (/^(dg[0-9a-f]{10}|[01][01]{16})/.test(String(v || ""))) { out.push(String(v)); }' +
         '  }' +
         '} catch (e) {} return out;',
       args: [], scriptTimeout: 20000

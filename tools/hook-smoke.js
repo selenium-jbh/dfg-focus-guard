@@ -23,7 +23,29 @@ const BASE_CFG = {
   rafGuard: true, hud: false, pointerLock: true, exposeApi: false
 };
 
+/* 与 src/agent.js 的 packMarker 一致：v2 marker = 'dg' + hex(字节 XOR 表)，
+   字节 = [版本, 武装位, 模块高位, 模块低位, 校验]。 */
+const MARKER_XOR = [0x6d, 0x1f, 0x93, 0x2a, 0xa7];
 function pack(cfg, armed) {
+  let lo = 0;
+  let hi = 0;
+  KEYS.forEach((k, i) => {
+    if (!cfg[k]) return;
+    if (i < 8) lo |= (1 << i); else hi |= (1 << (i - 8));
+  });
+  const bytes = [2, armed ? 1 : 0, hi & 0xff, lo & 0xff];
+  let sum = 0;
+  for (const b of bytes) sum = (sum * 31 + b) & 0xff;
+  bytes.push(sum);
+  let out = 'dg';
+  bytes.forEach((b, i) => {
+    out += ('0' + ((b ^ MARKER_XOR[i % MARKER_XOR.length]) & 0xff).toString(16)).slice(-2);
+  });
+  return out;
+}
+
+/* 旧格式：'1' + 16 位（可带 |token）。升级过渡期必须继续认。 */
+function packLegacy(cfg, armed) {
   let s = armed ? '1' : '0';
   for (const k of KEYS) s += cfg[k] ? '1' : '0';
   return s + '|a1b2c3d4';
@@ -281,6 +303,27 @@ let FakeEventRef = null;
 console.log('== A. 已启用站点（同步 marker）==');
 const A = build({ marker: pack(BASE_CFG, true) });
 FakeEventRef = A.D.FakeEvent;
+
+console.log('-- marker v2（值不再是不加密的位串）--');
+check('v2 marker 形如 dg+10 hex，不含可读位串', () => {
+  const v = pack(BASE_CFG, true);
+  return [/^dg[0-9a-f]{10}$/.test(v), v];
+});
+check('模块开关变化会改变 v2 值', () => {
+  const off = Object.assign({}, BASE_CFG, { devtools: false });
+  return [pack(off, true) !== pack(BASE_CFG, true)];
+});
+check('v2 值被篡改时校验失败、不武装', () => {
+  const good = pack(BASE_CFG, true);
+  const last = good.slice(-1) === '0' ? '1' : '0';
+  const bad = good.slice(0, -1) + last;
+  const X = build({ marker: bad });
+  return [X.doc.hidden === true, bad];
+});
+check('旧格式 marker 仍能武装（升级兼容）', () => {
+  const L = build({ marker: packLegacy(BASE_CFG, true) });
+  return [L.doc.hidden === false, 'legacy'];
+});
 
 check('document.hidden 为 false', () => A.doc.hidden === false);
 check('visibilityState 为 visible', () => [A.doc.visibilityState === 'visible', A.doc.visibilityState]);

@@ -92,8 +92,44 @@
     }
   }
 
+  /* marker 值不再是不加密的位串。v2 格式 = 'dg' + hex(字节 XOR 固定表)，
+     字节 = [版本, 武装位, 模块高位, 模块低位, 校验]。页面即使扫到这条记录，
+     也读不出“开了哪些模块”。源码是公开的，这层只降低信息量；真正的取舍是
+     ——保留 document_start 同步精度，同时不把配置摊在页面上。
+     旧格式（'1' + 16 位，可带 |token）继续兼容，升级后第一次加载不会掉武装。 */
+  var MARKER_MAGIC = 'dg';
+  var MARKER_V = 2;
+  var MARKER_XOR = [0x6d, 0x1f, 0x93, 0x2a, 0xa7];
+
+  function markerSum(b, n) {
+    var s = 0;
+    for (var i = 0; i < n; i++) { s = (s * 31 + b[i]) & 0xff; }
+    return s;
+  }
+
+  function decodeMarkerV2(raw) {
+    if (raw.charAt(0) !== MARKER_MAGIC.charAt(0) || raw.charAt(1) !== MARKER_MAGIC.charAt(1)) { return null; }
+    var hex = raw.substring(2).toLowerCase();
+    if (!/^[0-9a-f]{10}$/.test(hex)) { return null; }
+    var b = [];
+    for (var i = 0; i < hex.length; i += 2) {
+      b.push(parseInt(hex.substring(i, i + 2), 16) ^ MARKER_XOR[(i / 2) % MARKER_XOR.length]);
+    }
+    if (b[0] !== MARKER_V) { return null; }
+    if (markerSum(b, 4) !== b[4]) { return null; }
+    var out = { armed: b[1] === 1, cfg: {}, token: '' };
+    for (var n = 0; n < KEYS.length; n++) {
+      var bit = n < 8 ? ((b[3] >> n) & 1) : ((b[2] >> (n - 8)) & 1);
+      out.cfg[KEYS[n]] = bit === 1;
+    }
+    return out;
+  }
+
   function decodeMarker(raw) {
     if (typeof raw !== 'string' || !raw) { return null; }
+    var v2 = null;
+    try { v2 = decodeMarkerV2(raw); } catch (e0) { v2 = null; }
+    if (v2) { return v2; }
     var bar = raw.indexOf('|');
     var head = bar < 0 ? raw : raw.substring(0, bar);
     // token 只保留给旧版 marker 兼容；新格式不再带 token（它不是秘密）

@@ -47,6 +47,48 @@
   /* 新格式：1 位武装 + 16 位模块，共 17 字符；
      旧版格式带 “|<token>” 后缀，仍兼容读取（token 不再使用）。 */
   var MARKER_RE = /^[01][01]{16}(\|[0-9a-f]{8,16})?$/;
+  /* v2：值不再是可读位串，而是 'dg' + hex(字节 XOR 固定表)，
+     字节 = [版本, 武装位, 模块高位, 模块低位, 校验]。与 hook 侧保持一致。 */
+  var MARKER_V = 2;
+  var MARKER_XOR = [0x6d, 0x1f, 0x93, 0x2a, 0xa7];
+  var MARKER_MAGIC = 'dg';
+  var MARKER_V2_RE = /^dg[0-9a-f]{10}$/;
+
+  function markSum(b, n) {
+    var s = 0;
+    for (var i = 0; i < n; i++) { s = (s * 31 + b[i]) & 0xff; }
+    return s;
+  }
+
+  function decodeArmed(v) {
+    if (typeof v !== 'string' || !v) { return null; }
+    if (MARKER_RE.test(v)) { return v.charAt(0) === '1'; }
+    var low = v.toLowerCase();
+    if (!MARKER_V2_RE.test(low)) { return null; }
+    var hex = low.substring(2), b = [];
+    for (var i = 0; i < hex.length; i += 2) {
+      b.push(parseInt(hex.substring(i, i + 2), 16) ^ MARKER_XOR[(i / 2) % MARKER_XOR.length]);
+    }
+    if (b[0] !== MARKER_V) { return null; }
+    if (markSum(b, 4) !== b[4]) { return null; }
+    return b[1] === 1;
+  }
+
+  function packMarker(cfg, armed) {
+    var lo = 0, hi = 0;
+    for (var i = 0; i < KEYS.length; i++) {
+      if (!cfg[KEYS[i]]) { continue; }
+      if (i < 8) { lo |= (1 << i); } else { hi |= (1 << (i - 8)); }
+    }
+    var b = [MARKER_V, armed ? 1 : 0, hi & 0xff, lo & 0xff];
+    b.push(markSum(b, 4));
+    var out = MARKER_MAGIC;
+    for (var k = 0; k < b.length; k++) {
+      var x = (b[k] ^ MARKER_XOR[k % MARKER_XOR.length]) & 0xff;
+      out += ('0' + x.toString(16)).slice(-2);
+    }
+    return out;
+  }
   var LEGACY_KEYS = ['__dfh', '__vs'];
   /* 本 frame 启动时 hook 实际读到的 marker（决定 hook 是否武装、配置是什么）。
      之后的 dv:s 只在“hook 启动时确实武装了、且配置真的变了”时发送，
@@ -64,7 +106,7 @@
         for (var i = 0, len = s.length; i < len; i++) {
           var k = s.key(i);
           var v = k ? s.getItem(k) : null;
-          if (typeof v === 'string' && MARKER_RE.test(v)) { return v; }
+          if (typeof v === 'string' && (MARKER_RE.test(v) || MARKER_V2_RE.test(v.toLowerCase()))) { return v; }
         }
       } catch (e) {}
     }
@@ -72,7 +114,7 @@
   }
 
   var bootPacked = scanBootMarker();
-  var bootArmed = typeof bootPacked === 'string' && bootPacked.charAt(0) === '1';
+  var bootArmed = decodeArmed(bootPacked) === true;
 
   function hostKey() {
     try { return String(location.host || '').toLowerCase(); } catch (e) { return ''; }
@@ -212,7 +254,7 @@
     var prev = prevLocal !== null ? prevLocal : prevSession;
     var hadMarker = prev !== null;
 
-    var packed = (armed ? '1' : '0') + bits(cfg);
+    var packed = packMarker(cfg, armed);
 
     /* 已启用：写 marker（首次启用只写，不广播，刷新后 hook 武装）；
        曾经启用过、现在关闭：写 0 marker，让当前页 hook 热更新解除武装。 */

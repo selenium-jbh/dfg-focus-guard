@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DFG 焦点守护",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "让页面始终认为标签页可见、窗口有焦点、仍在全屏、鼠标未离开、控制台未打开。按站点开关，默认不启用任何站点。",
   "minimum_chrome_version": "111",
   "permissions": ["storage", "tabs"],

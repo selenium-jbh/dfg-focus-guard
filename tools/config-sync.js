@@ -107,5 +107,28 @@ else no('about:blank 子帧没覆盖');
 if (main && main.match_origin_as_fallback) ok('blob:/data: 子帧已覆盖（match_origin_as_fallback）');
 else no('blob:/data: 子帧没覆盖（缺 match_origin_as_fallback）');
 
+/* marker 是 hook 与 agent 唯一共享的二进制格式：两边必须逐位一致，
+   否则写进去的读不出来，表现为“站点静默不武装”。 */
+console.log('== marker 格式 ==');
+const pick = (src, re) => { const m = src.match(re); return m ? m[1] : null; };
+const hookMag = pick(hook, /var MARKER_MAGIC = '([^']+)'/);
+const agentMag = pick(agent, /var MARKER_MAGIC = '([^']+)'/);
+if (hookMag && hookMag === agentMag) ok('MARKER_MAGIC 一致', hookMag);
+else no('MARKER_MAGIC 不一致', (hookMag || '?') + ' vs ' + (agentMag || '?'));
+
+const hookVer = pick(hook, /var MARKER_V = (\d+)/);
+const agentVer = pick(agent, /var MARKER_V = (\d+)/);
+if (hookVer && hookVer === agentVer) ok('MARKER_V 一致', hookVer);
+else no('MARKER_V 不一致', (hookVer || '?') + ' vs ' + (agentVer || '?'));
+
+const pickXor = (src) => {
+  const m = src.match(/var MARKER_XOR = \[([^\]]+)\]/);
+  return m ? m[1].replace(/\s+/g, '') : null;
+};
+const hookXor = pickXor(hook), agentXor = pickXor(agent);
+if (hookXor && hookXor === agentXor) ok('MARKER_XOR 一致');
+else no('MARKER_XOR 不一致', (hookXor || '?') + ' vs ' + (agentXor || '?'));
+
+
 console.log(bad ? '\n结果：' + bad + ' 项不一致' : '\n结果：全部一致');
 process.exit(bad ? 1 : 0);
