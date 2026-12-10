@@ -19,7 +19,8 @@
     'visibility', 'focusEvents', 'fullscreen', 'fakeFullscreen',
     'mouse', 'devtools', 'leaveGuard', 'clipboard',
     'shortcut', 'hotkeys', 'blockEscape', 'workerTimers',
-    'rafGuard', 'hud', 'pointerLock', 'exposeApi'
+    'rafGuard', 'hud', 'pointerLock', 'exposeApi',
+    'fsEvent'
   ];
 
   var DEFAULT_CFG = {
@@ -38,7 +39,8 @@
     rafGuard: true,
     hud: false,
     pointerLock: true,
-    exposeApi: false
+    exposeApi: false,
+    fsEvent: true
   };
 
   // 默认不启用任何站点
@@ -49,10 +51,10 @@
   var MARKER_RE = /^[01][01]{16}(\|[0-9a-f]{8,16})?$/;
   /* v2：值不再是可读位串，而是 'dg' + hex(字节 XOR 固定表)，
      字节 = [版本, 武装位, 模块高位, 模块低位, 校验]。与 hook 侧保持一致。 */
-  var MARKER_V = 2;
+  var MARKER_V = 3;
   var MARKER_XOR = [0x6d, 0x1f, 0x93, 0x2a, 0xa7];
   var MARKER_MAGIC = 'dg';
-  var MARKER_V2_RE = /^dg[0-9a-f]{10}$/;
+  var MARKER_V2_RE = /^dg(?:[0-9a-f]{10}|[0-9a-f]{12})$/;
 
   function markSum(b, n) {
     var s = 0;
@@ -69,19 +71,21 @@
     for (var i = 0; i < hex.length; i += 2) {
       b.push(parseInt(hex.substring(i, i + 2), 16) ^ MARKER_XOR[(i / 2) % MARKER_XOR.length]);
     }
-    if (b[0] !== MARKER_V) { return null; }
-    if (markSum(b, 4) !== b[4]) { return null; }
+    var ver = b[0];
+    var groups = ver === 2 ? 2 : (ver === 3 ? 3 : 0);
+    if (!groups || b.length !== groups + 3) { return null; }
+    if (markSum(b, b.length - 1) !== b[b.length - 1]) { return null; }
     return b[1] === 1;
   }
 
   function packMarker(cfg, armed) {
-    var lo = 0, hi = 0;
+    var groups = [0, 0, 0];
     for (var i = 0; i < KEYS.length; i++) {
       if (!cfg[KEYS[i]]) { continue; }
-      if (i < 8) { lo |= (1 << i); } else { hi |= (1 << (i - 8)); }
+      groups[i >> 3] |= (1 << (i & 7));
     }
-    var b = [MARKER_V, armed ? 1 : 0, hi & 0xff, lo & 0xff];
-    b.push(markSum(b, 4));
+    var b = [MARKER_V, armed ? 1 : 0, groups[0] & 0xff, groups[1] & 0xff, groups[2] & 0xff];
+    b.push(markSum(b, b.length));
     var out = MARKER_MAGIC;
     for (var k = 0; k < b.length; k++) {
       var x = (b[k] ^ MARKER_XOR[k % MARKER_XOR.length]) & 0xff;
@@ -224,14 +228,34 @@
     } catch (e) {}
   }
 
+  /* 站点匹配：先精确匹配 host（带端口）；再试 `*.example.com` 这种通配项，
+     它同时匹配 example.com 本身和它的所有子域。精确项为 false 时视为“明确关闭”，
+     不再回落到通配项——否则用户关了主域反而被子域规则重新打开。 */
+  function hostnameOf(h) {
+    var i = String(h || '').indexOf(':');
+    return i < 0 ? String(h || '') : String(h).substring(0, i);
+  }
+
+  function matchesSite(map, host) {
+    if (!map || !host) { return false; }
+    if (Object.prototype.hasOwnProperty.call(map, host)) { return !!map[host]; }
+    var name = hostnameOf(host).toLowerCase();
+    for (var k in map) {
+      if (!Object.prototype.hasOwnProperty.call(map, k)) { continue; }
+      if (!map[k] || k.length < 3 || k.charAt(0) !== '*' || k.charAt(1) !== '.') { continue; }
+      var base = k.substring(2).toLowerCase();
+      if (name === base) { return true; }
+      if (name.length > base.length + 1 && name.slice(-(base.length + 1)) === '.' + base) { return true; }
+    }
+    return false;
+  }
+
   function apply(store) {
     store = store || {};
     var global = store.global !== false;
     var sites = store.sites || {};
     var host = hostKey();
-    var enabledSite = Object.prototype.hasOwnProperty.call(sites, host)
-      ? !!sites[host]
-      : !!DEFAULT_SITES[host];
+    var enabledSite = matchesSite(sites, host) || matchesSite(DEFAULT_SITES, host);
 
     var isFile = false;
     try { isFile = location.protocol === 'file:'; } catch (e) {}

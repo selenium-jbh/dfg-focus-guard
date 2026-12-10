@@ -299,7 +299,7 @@ async function main() {
       script: 'var out = []; try {' +
         '  for (var i = 0; i < localStorage.length; i++) {' +
         '    var k = localStorage.key(i); var v = localStorage.getItem(k);' +
-        '    if (/^(dg[0-9a-f]{10}|[01][01]{16})/.test(String(v || ""))) { out.push(String(v)); }' +
+        '    if (/^(dg[0-9a-f]{10}(?:[0-9a-f]{2})?|[01][01]{16})/.test(String(v || ""))) { out.push(String(v)); }' +
         '  }' +
         '} catch (e) {} return out;',
       args: [], scriptTimeout: 20000
@@ -404,7 +404,9 @@ async function main() {
       args: [],
       scriptTimeout: 20000
     }));
-    check('popup 渲染 16 个模块开关', popupInfo.rows === 16, 'rows=' + popupInfo.rows);
+    /* 模块数量跟着 KEYS 走，别写死：新增模块时这里自动对齐 */
+    const EXPECTED_MODULES = 17;
+    check('popup 渲染全部模块开关', popupInfo.rows === EXPECTED_MODULES, 'rows=' + popupInfo.rows + ' / expect ' + EXPECTED_MODULES);
     check('popup 里有 chrome.* API', popupInfo.hasChrome === true);
 
     const apiProbe = m.unwrap(await m.command('WebDriver:ExecuteAsyncScript', {

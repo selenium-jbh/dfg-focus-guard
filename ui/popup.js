@@ -19,7 +19,8 @@
     { key: 'rafGuard',      name: '后台动画保活', desc: '切到后台时 rAF 继续跑，防“画面卡顿”判定' },
     { key: 'hud',           name: '状态灯', desc: '页面右下角显示一个小标记' },
     { key: 'pointerLock',   name: '指针锁定', desc: 'pointerLockElement 恒非空，锁定不会因切窗口丢失' },
-    { key: 'exposeApi',     name: '调试接口', desc: '暴露 window.__DFG_HOOK__（默认关，开了更容易被检测到）' }
+    { key: 'exposeApi',     name: '调试接口', desc: '暴露 window.__DFG_HOOK__（默认关，开了更容易被检测到）' },
+    { key: 'fsEvent',       name: '合成全屏事件', desc: '假全屏后补发 fullscreenchange；个别页面会据此跳转，可关' }
   ];
 
   var DEFAULT_CFG = {};
@@ -100,11 +101,30 @@
     } catch (e) { finish(); }
   }
 
+  /* 通配符站点：`*.educoder.net` 同时覆盖主域与所有子域。
+     很多考试平台的实训/答题内容在子域 iframe 里跑，只启用主域等于裸奔。 */
+  var SLD = { co: 1, com: 1, net: 1, org: 1, gov: 1, edu: 1, ac: 1 };
+
+  function wildcardKey() {
+    if (!currentHost) { return ''; }
+    var name = currentHost.split(':')[0].toLowerCase();
+    if (!name || /^\d+\.\d+\.\d+\.\d+$/.test(name) || name === 'localhost' || name.indexOf('.') < 0) { return ''; }
+    var parts = name.split('.');
+    var take = 2;
+    if (parts.length >= 3) {
+      var sld = parts[parts.length - 2];
+      if (SLD[sld] && parts[parts.length - 1].length <= 3) { take = 3; }
+    }
+    if (parts.length < take) { return ''; }
+    return '*.' + parts.slice(-take).join('.');
+  }
+
   function siteOn() {
     if (!currentHost) { return false; }
-    return Object.prototype.hasOwnProperty.call(store.sites, currentHost)
-      ? !!store.sites[currentHost]
-      : !!DEFAULT_SITES[currentHost];
+    if (Object.prototype.hasOwnProperty.call(store.sites, currentHost)) { return !!store.sites[currentHost]; }
+    var wk = wildcardKey();
+    if (wk && Object.prototype.hasOwnProperty.call(store.sites, wk)) { return !!store.sites[wk]; }
+    return !!DEFAULT_SITES[currentHost];
   }
 
   function render() {
@@ -118,6 +138,17 @@
     $('site-state').textContent = !store.global ? '总开关已关闭' : (on ? '本站已启用' : '本站未启用');
     $('host').textContent = currentHost ||
       (currentIsFile ? 'file://（由下方「文件页面自动启用」控制）' : '当前页面不支持（chrome:// 等）');
+
+    var wk = wildcardKey();
+    var wcEl = $('wildcard');
+    if (wcEl) {
+      wcEl.disabled = !wk;
+      wcEl.checked = !!(wk && store.sites[wk]);
+    }
+    var wcHint = $('wildcard-hint');
+    if (wcHint) {
+      wcHint.textContent = wk ? ('含所有子域 ' + wk) : '含所有子域（当前页面不适用）';
+    }
 
     MODULES.forEach(function (m) {
       var el = $('m-' + m.key);
@@ -207,6 +238,17 @@
         $('site').addEventListener('change', function () {
           var sites = Object.assign({}, store.sites);
           if (currentHost) { sites[currentHost] = $('site').checked; }
+          save({ sites: sites }, true);
+        });
+
+        $('wildcard').addEventListener('change', function () {
+          var wk = wildcardKey();
+          if (!wk) { return; }
+          var on = $('wildcard').checked;
+          var sites = Object.assign({}, store.sites);
+          sites[wk] = on;
+          /* 主域跟着改，避免“精确项关了、通配项开着”这种自相矛盾的状态 */
+          if (currentHost) { sites[currentHost] = on; }
           save({ sites: sites }, true);
         });
 

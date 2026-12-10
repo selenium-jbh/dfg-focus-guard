@@ -33,7 +33,8 @@
     'visibility', 'focusEvents', 'fullscreen', 'fakeFullscreen',
     'mouse', 'devtools', 'leaveGuard', 'clipboard',
     'shortcut', 'hotkeys', 'blockEscape', 'workerTimers',
-    'rafGuard', 'hud', 'pointerLock', 'exposeApi'
+    'rafGuard', 'hud', 'pointerLock', 'exposeApi',
+    'fsEvent'
   ];
 
   var DEFAULTS = {
@@ -52,7 +53,8 @@
     rafGuard: true,
     hud: false,
     pointerLock: true,
-    exposeApi: false       // window.__DFG_HOOK__ 不再默认存在
+    exposeApi: false,      // window.__DFG_HOOK__ 不再默认存在
+    fsEvent: true          // 假全屏后补发合成 fullscreenchange（个别页面会据此跳转，可关）
   };
 
   var cfg = {};
@@ -92,13 +94,14 @@
     }
   }
 
-  /* marker 值不再是不加密的位串。v2 格式 = 'dg' + hex(字节 XOR 固定表)，
-     字节 = [版本, 武装位, 模块高位, 模块低位, 校验]。页面即使扫到这条记录，
-     也读不出“开了哪些模块”。源码是公开的，这层只降低信息量；真正的取舍是
-     ——保留 document_start 同步精度，同时不把配置摊在页面上。
-     旧格式（'1' + 16 位，可带 |token）继续兼容，升级后第一次加载不会掉武装。 */
+  /* marker 值不再是不加密的位串。格式 = 'dg' + hex(字节 XOR 固定表)，
+     字节 = [版本, 武装位, 位组0, 位组1, (位组2), 校验]。
+     v2 = 2 个位组（16 个模块），v3 = 3 个位组（17 个模块，多了 fsEvent）。
+     页面扫到这条记录也读不出“开了哪些模块”；源码公开，这层只降低信息量，
+     真正的取舍是——保留 document_start 同步精度，同时不把配置摊在页面上。
+     旧格式（'1' + N 位，可带 |token）继续兼容，升级后第一次加载不会掉武装。 */
   var MARKER_MAGIC = 'dg';
-  var MARKER_V = 2;
+  var MARKER_V = 3;
   var MARKER_XOR = [0x6d, 0x1f, 0x93, 0x2a, 0xa7];
 
   function markerSum(b, n) {
@@ -110,17 +113,20 @@
   function decodeMarkerV2(raw) {
     if (raw.charAt(0) !== MARKER_MAGIC.charAt(0) || raw.charAt(1) !== MARKER_MAGIC.charAt(1)) { return null; }
     var hex = raw.substring(2).toLowerCase();
-    if (!/^[0-9a-f]{10}$/.test(hex)) { return null; }
+    if (!/^[0-9a-f]{10}$/.test(hex) && !/^[0-9a-f]{12}$/.test(hex)) { return null; }
     var b = [];
     for (var i = 0; i < hex.length; i += 2) {
       b.push(parseInt(hex.substring(i, i + 2), 16) ^ MARKER_XOR[(i / 2) % MARKER_XOR.length]);
     }
-    if (b[0] !== MARKER_V) { return null; }
-    if (markerSum(b, 4) !== b[4]) { return null; }
+    var ver = b[0];
+    var groups = ver === 2 ? 2 : (ver === 3 ? 3 : 0);
+    if (!groups || b.length !== groups + 3) { return null; }
+    if (markerSum(b, b.length - 1) !== b[b.length - 1]) { return null; }
     var out = { armed: b[1] === 1, cfg: {}, token: '' };
     for (var n = 0; n < KEYS.length; n++) {
-      var bit = n < 8 ? ((b[3] >> n) & 1) : ((b[2] >> (n - 8)) & 1);
-      out.cfg[KEYS[n]] = bit === 1;
+      var g = n >> 3;
+      if (g >= groups) { out.cfg[KEYS[n]] = !!DEFAULTS[KEYS[n]]; continue; }
+      out.cfg[KEYS[n]] = (((b[2 + g] >> (n & 7)) & 1) === 1);
     }
     return out;
   }
@@ -134,11 +140,13 @@
     var head = bar < 0 ? raw : raw.substring(0, bar);
     // token 只保留给旧版 marker 兼容；新格式不再带 token（它不是秘密）
     var token = bar < 0 ? '' : raw.substring(bar + 1);
-    if (head.length !== KEYS.length + 1) { return null; }
+    var bitsLen = head.length - 1;
+    if (bitsLen < 8 || bitsLen > KEYS.length) { return null; }
     var flag = head.charAt(0);
     if (flag !== '0' && flag !== '1') { return null; }
     var out = { armed: flag === '1', cfg: {}, token: '' };
     for (var i = 0; i < KEYS.length; i++) {
+      if (i >= bitsLen) { out.cfg[KEYS[i]] = !!DEFAULTS[KEYS[i]]; continue; }
       var c = head.charAt(i + 1);
       if (c !== '0' && c !== '1') { return null; }
       out.cfg[KEYS[i]] = c === '1';
@@ -440,6 +448,9 @@
       .forEach(function (p) { overrideMethod(Document.prototype, p, noopExit); });
 
     function announce(type) {
+      /* 个别页面（例如按 fullscreenchange 决定“返回题目列表”的考试客户端）
+         会在收到任何全屏事件时跳转。cfg.fsEvent 关掉就不补发。 */
+      if (!cfg.fsEvent) { return; }
       var ev = makeEvent(type);
       if (!ev) { return; }
       /* 原生 fullscreenchange 是异步派发；同步派发会让页面在
@@ -531,6 +542,39 @@
           if (fakeFs()) { return 0; }
           return nativeGet.call(this);
         };
+      });
+    });
+  } catch (e) {}
+
+  /* ============================ 5b. 屏幕与多屏 ============================ */
+  /* 外接屏 / 副屏偏移是“你在另一块屏幕上看答案”最省事的判定：
+     screen.isExtended、availWidth≠width、screenLeft/Top 偏离主屏。
+     武装时把 isExtended 压成 false；假全屏时再把可用区域与窗口偏移对齐主屏，
+     和 fullscreenElement 的自洽保持一致。 */
+  try {
+    var SCR = W.screen;
+    if (SCR) {
+      overrideGetter(SCR, 'isExtended', function (nativeGet) {
+        return function () { return (ARMED && cfg.fullscreen) ? false : nativeGet.call(this); };
+      });
+      ['availLeft', 'availTop'].forEach(function (p) {
+        overrideGetter(SCR, p, function (nativeGet) {
+          return function () { return fakeFs() ? 0 : nativeGet.call(this); };
+        });
+      });
+      ['availWidth', 'availHeight'].forEach(function (p) {
+        var dim = (p === 'availWidth') ? 'width' : 'height';
+        overrideGetter(SCR, p, function (nativeGet) {
+          return function () {
+            if (!fakeFs()) { return nativeGet.call(this); }
+            try { return Number(this[dim]) || nativeGet.call(this); } catch (e) { return nativeGet.call(this); }
+          };
+        });
+      });
+    }
+    ['screenLeft', 'screenTop'].forEach(function (p) {
+      overrideGetter(W, p, function (nativeGet) {
+        return function () { return fakeFs() ? 0 : nativeGet.call(this); };
       });
     });
   } catch (e) {}

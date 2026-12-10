@@ -13,11 +13,12 @@ const KEYS = [
   'visibility', 'focusEvents', 'fullscreen', 'fakeFullscreen',
   'mouse', 'devtools', 'leaveGuard', 'clipboard',
   'shortcut', 'hotkeys', 'blockEscape', 'workerTimers',
-  'rafGuard', 'hud', 'pointerLock', 'exposeApi'
+  'rafGuard', 'hud', 'pointerLock', 'exposeApi',
+  'fsEvent'
 ];
 
 const BASE_CFG = {
-  visibility: true, focusEvents: true, fullscreen: true, fakeFullscreen: true,
+  visibility: true, focusEvents: true, fullscreen: true, fakeFullscreen: true, fsEvent: true,
   mouse: true, devtools: true, leaveGuard: true, clipboard: true,
   shortcut: true, hotkeys: true, blockEscape: false, workerTimers: true,
   rafGuard: true, hud: false, pointerLock: true, exposeApi: false
@@ -27,10 +28,24 @@ const BASE_CFG = {
    字节 = [版本, 武装位, 模块高位, 模块低位, 校验]。 */
 const MARKER_XOR = [0x6d, 0x1f, 0x93, 0x2a, 0xa7];
 function pack(cfg, armed) {
-  let lo = 0;
-  let hi = 0;
+  const groups = [0, 0, 0];
+  KEYS.forEach((k, i) => { if (cfg[k]) groups[i >> 3] |= (1 << (i & 7)); });
+  const bytes = [3, armed ? 1 : 0, groups[0] & 0xff, groups[1] & 0xff, groups[2] & 0xff];
+  let sum = 0;
+  for (const b of bytes) sum = (sum * 31 + b) & 0xff;
+  bytes.push(sum);
+  let out = 'dg';
+  bytes.forEach((b, i) => {
+    out += ('0' + ((b ^ MARKER_XOR[i % MARKER_XOR.length]) & 0xff).toString(16)).slice(-2);
+  });
+  return out;
+}
+
+/* v2（16 位，1.4.2 写出来的）：用来验证旧值仍能被认领 */
+function packV2(cfg, armed) {
+  let lo = 0, hi = 0;
   KEYS.forEach((k, i) => {
-    if (!cfg[k]) return;
+    if (!cfg[k] || i > 15) return;
     if (i < 8) lo |= (1 << i); else hi |= (1 << (i - 8));
   });
   const bytes = [2, armed ? 1 : 0, hi & 0xff, lo & 0xff];
@@ -190,6 +205,17 @@ function makeDOM() {
     exitPointerLock() { return undefined; }
   }
 
+  class FakeScreen {
+    get width() { return 1920; }
+    get height() { return 1080; }
+    get availWidth() { return 1920; }
+    get availHeight() { return 1040; }   // 有任务栏
+    get availLeft() { return 0; }
+    get availTop() { return 0; }
+    get isExtended() { return true; }    // 默认“接了外接屏”，便于验证被压成 false
+    get orientation() { return { type: 'landscape-primary', angle: 0 }; }
+  }
+
   class FakeWindow extends ET {
     get innerWidth() { return 1200; }
     get innerHeight() { return 800; }
@@ -197,6 +223,8 @@ function makeDOM() {
     get outerHeight() { return 1100; }
     get screenX() { return 40; }
     get screenY() { return 60; }
+    get screenLeft() { return 40; }
+    get screenTop() { return 60; }
     blur() { this.__blurred = true; }
   }
 
@@ -221,7 +249,7 @@ function makeDOM() {
   addOnProps(FakeWindow.prototype);
   addOnProps(FakeDocument.prototype);
 
-  return { ET, FakeEvent, FakeCustomEvent, FakeElement, FakeDocument, FakeWindow, FakeStorage };
+  return { ET, FakeEvent, FakeCustomEvent, FakeElement, FakeDocument, FakeWindow, FakeStorage, FakeScreen };
 }
 
 /* ----------------------------- 沙箱 ----------------------------- */
@@ -236,7 +264,7 @@ function build(opts) {
   if (opts.marker) storage.setItem('__vs', opts.marker);
 
   win.document = doc;
-  win.screen = { width: 1920, height: 1080 };
+  win.screen = new D.FakeScreen();
   win.setTimeout = (fn, ms) => { calls.nativeTimeouts++; return global.setTimeout(fn, ms); };
   win.clearTimeout = (id) => global.clearTimeout(id);
   win.setInterval = (fn, ms) => { calls.nativeIntervals++; return global.setInterval(fn, ms); };
@@ -304,21 +332,25 @@ console.log('== A. 已启用站点（同步 marker）==');
 const A = build({ marker: pack(BASE_CFG, true) });
 FakeEventRef = A.D.FakeEvent;
 
-console.log('-- marker v2（值不再是不加密的位串）--');
-check('v2 marker 形如 dg+10 hex，不含可读位串', () => {
+console.log('-- marker（不透明值，v3 = 17 位模块）--');
+check('v3 marker 形如 dg+12 hex，不含可读位串', () => {
   const v = pack(BASE_CFG, true);
-  return [/^dg[0-9a-f]{10}$/.test(v), v];
+  return [/^dg[0-9a-f]{12}$/.test(v), v];
 });
-check('模块开关变化会改变 v2 值', () => {
+check('模块开关变化会改变 marker 值', () => {
   const off = Object.assign({}, BASE_CFG, { devtools: false });
   return [pack(off, true) !== pack(BASE_CFG, true)];
 });
-check('v2 值被篡改时校验失败、不武装', () => {
+check('marker 值被篡改时校验失败、不武装', () => {
   const good = pack(BASE_CFG, true);
   const last = good.slice(-1) === '0' ? '1' : '0';
   const bad = good.slice(0, -1) + last;
   const X = build({ marker: bad });
   return [X.doc.hidden === true, bad];
+});
+check('v2 marker（16 位）仍能武装，新模块取默认值', () => {
+  const V = build({ marker: packV2(BASE_CFG, true) });
+  return [V.doc.hidden === false, packV2(BASE_CFG, true)];
 });
 check('旧格式 marker 仍能武装（升级兼容）', () => {
   const L = build({ marker: packLegacy(BASE_CFG, true) });
@@ -503,6 +535,13 @@ check('documentElement.matches(":fullscreen") 为 true', () => [A.doc.documentEl
 check('假全屏时 innerWidth = screen.width', () => [A.win.innerWidth === 1920, String(A.win.innerWidth)]);
 check('假全屏时 outerWidth = screen.width（不再是 +8）', () => [A.win.outerWidth === 1920, String(A.win.outerWidth)]);
 check('假全屏时 screenX = 0', () => [A.win.screenX === 0, String(A.win.screenX)]);
+check('武装时 screen.isExtended 压成 false', () => [A.win.screen.isExtended === false, String(A.win.screen.isExtended)]);
+check('假全屏时 screenLeft = 0', () => [A.win.screenLeft === 0, String(A.win.screenLeft)]);
+check('假全屏时 availWidth/Height 对齐主屏（无任务栏差）', () => [
+  A.win.screen.availWidth === 1920 && A.win.screen.availHeight === 1080,
+  A.win.screen.availWidth + 'x' + A.win.screen.availHeight
+]);
+check('假全屏时 availLeft/Top = 0', () => [A.win.screen.availLeft === 0 && A.win.screen.availTop === 0]);
 
 console.log('-- 指针锁定 --');
 check('requestPointerLock 后 pointerLockElement 非空', () => {

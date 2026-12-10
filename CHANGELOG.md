@@ -1,5 +1,36 @@
 # 更新日志
 
+## 1.4.3
+
+针对头歌（Educoder）那类考试客户端补三块能力。
+
+### 新增
+
+- **通配符站点（`*.example.com`）**：很多考试平台的实训/答题内容是**子域 iframe**（如
+  `code.educoder.net`）。此前只启用主域，iframe 里根本没武装，页面在 iframe 里读
+  `document.hidden` 得到的是真实值。现在弹窗多一个「含所有子域」开关，写进 `sites` 的
+  `*.educoder.net` 会同时覆盖主域与所有子域；精确项为 `false` 时仍视为“明确关闭”，
+  不会被子域规则重新打开。
+- **多屏/屏幕参数伪装**：`screen.isExtended` 在武装时压成 `false`；假全屏时
+  `screen.availWidth/availHeight/availLeft/availTop` 对齐主屏、`window.screenLeft/screenTop`
+  归零。这几项是“你是不是在另一块屏幕上看答案”最省事的判定。
+- **合成全屏事件可关（`fsEvent`）**：假全屏后会补发一个 `fullscreenchange`，个别页面（例如
+  `document.addEventListener(fullscreenchange, backExercise)` 的考试客户端）可能据此跳转。
+  弹窗里关掉这一项就不再补发；`fullscreenElement` 仍然恒非空，不影响“已进入全屏”的判断。
+
+### 兼容
+
+- marker 升到 **v3**（17 个模块位，`dg` + 12 位 hex）；v2（16 位）与更早的明文格式继续认，
+  新增的 `fsEvent` 在旧值里取默认 `true`，升级后第一次加载不会掉武装。
+
+### 验证
+
+- 单测 68 → **73 项**（通配符不涉及；新增 v2 兼容、isExtended、screenLeft、avail* 断言）
+- Chrome 127 真机 17/17；Firefox 161 真机全过；产物校验通过
+- 真机专项：`sites={'*.localhost': true}` 在 `sub.localhost` 上武装成功；`fsEvent=false` 时点
+  「请求全屏」页面侧 `fullscreenchange ×0` 且 `fullscreenElement` 非空；`screenLeft` 由 10 变 0、
+  `availWidth===width`、`isExtended=false`
+
 ## 1.4.2
 
 把已启用站点留在页面上的那条 marker 从“可读位串”改成不透明值。
