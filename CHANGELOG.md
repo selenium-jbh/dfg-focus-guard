@@ -40,7 +40,6 @@
 - 新增 `tools/chrome-path.js`：自动解析 Program Files / Program Files (x86) / `LOCALAPPDATA` 下的 Chrome；
   `install-test` 的临时 profile 改用系统临时目录，不再在仓库同级留下 `.chrome-install-profile-*`。
 - `package.json` 的 Node engines 改为 `>=22`（CDP 工具使用全局 `WebSocket`）；`npm run check` 覆盖全部 tools。
-- 新增 `.github/workflows/ci.yml`：`npm run check` + `npm test` + `npm run build`（含产物校验）。
 - 弹窗：站点/总开关/文件页面开关变化后，等 agent 写完 marker 再自动刷新当前页；`file://` 页面不再显示
   “当前页面不支持”。
 
