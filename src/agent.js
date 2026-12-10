@@ -219,7 +219,11 @@
           if (!k) { continue; }
           if (keepKey && s === keepStore && k === keepKey) { continue; }
           var v = s.getItem(k);
-          if (LEGACY_KEYS.indexOf(k) >= 0 || (isMarkerKey(k) && decodeMarker(v))) {
+          /* 只删“值确实像 marker”的键：
+             历史 marker 一定能被 decodeMarker 认出来（明文 8–17 位 / dg v2 / dg v3），
+             1.1 时代还写过 on/off。页面自己拿 __vs、__dfh 当数据时不能被误删。 */
+          var isLegacyFlagValue = LEGACY_KEYS.indexOf(k) >= 0 && (v === 'on' || v === 'off');
+          if (isMarkerKey(k) && (decodeMarker(v) || isLegacyFlagValue)) {
             doomed.push(k);
           }
         }

@@ -188,6 +188,25 @@ check('dfg:status 能识别 v3 marker', () => {
   return [!!st && st.markerArmed === true && st.marker === 14 && st.armed === false, st && JSON.stringify(st)];
 });
 
+/* 回归（1.4.4 曾无条件删除 __vs / __dfh）：页面拿这两个名字存自己的数据时不能被清掉 */
+const R1b = run({
+  store: { sites: { 'enabled.example': true }, mkey: 'k1234abcd' },
+  local: { __vs: 'page-owned-value', __dfh: '12', k1234abcd: packV3(BASE_CFG, true) }
+});
+check('页面自有的 __vs / __dfh 不被清理', () => [
+  R1b.local.getItem('__vs') === 'page-owned-value' && R1b.local.getItem('__dfh') === '12',
+  R1b.local.getItem('__vs') + ' / ' + R1b.local.getItem('__dfh')
+]);
+
+/* 1.1 时代把开关写成 on/off，这类遗留仍要清掉 */
+const R1c = run({
+  store: { sites: { 'enabled.example': true }, mkey: 'k1234abcd' },
+  local: { __vs: 'on', __dfh: 'off', k1234abcd: packV3(BASE_CFG, true) }
+});
+check('1.1 时代的 on/off 遗留会被清掉', () => [
+  R1c.local.getItem('__vs') === null && R1c.local.getItem('__dfh') === null
+]);
+
 const R2 = run({
   store: { sites: { 'enabled.example': true }, mkey: 'k1234abcd' },
   local: { k1234abcd: current }
