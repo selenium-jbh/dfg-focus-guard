@@ -129,6 +129,19 @@ const hookXor = pickXor(hook), agentXor = pickXor(agent);
 if (hookXor && hookXor === agentXor) ok('MARKER_XOR 一致');
 else no('MARKER_XOR 不一致', (hookXor || '?') + ' vs ' + (agentXor || '?'));
 
+const pickKeyRe = (src) => {
+  const m = src.match(/var MARKER_KEY_RE = \/([^\/\n]+)\//);
+  return m ? m[1] : null;
+};
+const hookKeyRe = pickKeyRe(hook), agentKeyRe = pickKeyRe(agent);
+if (hookKeyRe && hookKeyRe === agentKeyRe) ok('MARKER_KEY_RE 一致', hookKeyRe);
+else no('MARKER_KEY_RE 不一致', (hookKeyRe || '?') + ' vs ' + (agentKeyRe || '?'));
+
+const legacyBits = (src) => /bitsLen < 8 \|\| bitsLen > KEYS\.length/.test(src) ? 'ok' : null;
+const hookBits = legacyBits(hook), agentBits = legacyBits(agent);
+if (hookBits && agentBits) ok('legacy 明文位长（8–17）一致');
+else no('legacy 明文位长不一致', (hookBits || '?') + ' vs ' + (agentBits || '?'));
+
 
 console.log(bad ? '\n结果：' + bad + ' 项不一致' : '\n结果：全部一致');
 process.exit(bad ? 1 : 0);

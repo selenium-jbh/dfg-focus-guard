@@ -5,7 +5,7 @@
 
 - 纯前端、无后台、**不联网**，权限只有 `storage` 和 `tabs`
 - 默认**不对任何站点生效**，按站点单独开关
-- 16 个模块可单独开关，三层自测（Node 单测 64 项 + 真机探针 + 浏览器自测页 17 项）
+- 17 个模块可单独开关，三层自测（Node 单测 79 项 hook + 15 项 agent + 10 项 popup + 真机探针 + 浏览器自测页 17 项）
 
 ---
 
@@ -48,6 +48,8 @@
 | F12 / Ctrl+Shift+I / Ctrl+U 的 `preventDefault()` | 无效 |
 | `document` **捕获阶段**监听 `keydown`（F5/F11/F12/Ctrl+R/Ctrl+W） | 只有这几个键的真实事件不送达；普通按键照常送达（合成事件一律送达） |
 | `document.pointerLockElement` / `exitPointerLock()` | 页面请求后恒非空、退不出来，切窗口不丢锁 |
+| `screen.isExtended` / `screen.availWidth` / `screen.availLeft` / `window.screenLeft` | 武装时 `isExtended` 为 false；假全屏时可用区域对齐当前屏、窗口偏移归零（Chrome；Firefox 部分属性缺失） |
+| 假全屏后的合成 `fullscreenchange` | 默认补发；关掉「合成全屏事件」模块后不补发（`fullscreenElement` 仍非空） |
 | `window.blur()` | 无效 |
 | 后台标签页定时器被节流到 1s/60s | 仅在原生页面隐藏时由 Worker 接管；前台保持原生，CSP 拒绝 Worker 时自动回退 |
 | 后台 `requestAnimationFrame` 停摆 | 由 Worker 16ms 心跳续跑 |
@@ -89,6 +91,8 @@
 hook 对这个键的 `getItem` / `setItem` / `key()` / `length` 全部隐身；但 `Object.keys()` / `storage[key]`
 这类 named property 访问仍能看到它（`sessionStorage` 也一样），见[已知边界](#已知边界)。
 配置只在“已武装页面且模块/站点开关真的变化”时通过 `dv:s` 做热更新；正常加载不广播。
+1.4.4 起 agent 每次 `apply` 还会清掉本 origin 上未命中的 marker（旧 key、`__vs`/`__dfh`、旧安装残留），
+已启用只保留当前 `mkey`，未启用时全删；非 marker 形状的页面数据不动。
 
 ---
 
@@ -155,7 +159,7 @@ npm run build:firefox  # 生成 dist/firefox/ 与 dist/*.xpi
 
 | 渠道 | 做法 | 适合 |
 |---|---|---|
-| 弹窗版本号 | 点插件图标，底部显示 `v1.4.0`，旁边「检查更新」直接打开 Releases 页 | 想知道自己装的是哪版 |
+| 弹窗版本号 | 点插件图标，底部显示 `v1.4.4`，旁边「检查更新」直接打开 Releases 页 | 想知道自己装的是哪版 |
 | GitHub Watch | 仓库页 **Watch → Custom → Releases**，之后每个 Release 会发邮件 | 想被通知（推荐给同学） |
 | 更新脚本 | `tools/update.ps1 -CheckOnly`，会打印「已装版本 / 最新版本」 | Windows，想一条命令查 |
 
@@ -197,7 +201,11 @@ powershell -ExecutionPolicy Bypass -File tools\update.ps1 -Dest "D:\somewhere\gu
 3. **刷新页面**——从第二次加载起，页面第一个字节执行时就已经武装完毕
 4. 之后切标签、切窗口、Alt+Tab 都不会触发告警；如果页面要求“进入全屏”，点它的按钮即可（不会真的占满屏幕）
 
-弹窗里还有 16 个模块开关。个别页面如果出现输入框失焦、下拉菜单异常，优先关掉 **窗口焦点**；
+如果目标站的答题内容在**子域 iframe** 里，打开「含所有子域」，并确认输入框里的基础域名
+（默认按 SLD 猜，`educoder.net` 这类没问题；`foo.github.io` 这类公共后缀请手动改成
+`foo.github.io`，否则会覆盖整个 `github.io`）。
+
+弹窗里还有 17 个模块开关。个别页面如果出现输入框失焦、下拉菜单异常，优先关掉 **窗口焦点**；
 如果页面用 `:fullscreen` 做布局（纯 CSS），关掉 **假全屏** 让它走真全屏。
 
 想验证当前页面是否真的被接管：
@@ -233,7 +241,8 @@ __DFG_HOOK__.state()
 的一个随机键里（值 = `武装位 + 16 位模块位图`）。主世界在 `document_start` 同步扫描认领：
 marker 的武装位为 1 才安装补丁，否则直接返回，未启用站点完全看不到 hook 的痕迹。
 `localStorage` 同源标签共享，所以新标签页第一次加载也能零时差武装；首次启用站点时由 agent
-先写 marker，弹窗会自动刷新一次让新页面武装。
+先写 marker，弹窗会自动刷新一次让新页面武装。agent 每次 `apply` 还会清理旧 key / 旧格式 / 旧安装残留，
+所以旧 marker 不会永久让已启用站点失效；当前文档如果已经错过 `document_start`，刷新一次即可。
 
 ---
 
@@ -241,7 +250,7 @@ marker 的武装位为 1 才安装补丁，否则直接返回，未启用站点�
 
 ```bash
 npm run check     # 语法检查 + 三处模块表/版本号一致性校验
-npm test          # Node 假 DOM 单测，64 项断言
+npm test          # Node 假 DOM 单测：79 项 hook + 15 项 agent + 10 项 popup
 ```
 
 真机探针（需要本机装 Chrome，会自己起静态服务器 + 拉起浏览器）：
@@ -292,12 +301,24 @@ npm run test:firefox      # 临时安装 → 写站点开关 → 自测页 → �
   （比较 `structuredClone`、跨 realm 传递事件对象）仍可能看出差别。
 - **存储枚举**：`getItem` / `key()` / `length` 已对 marker 隐身，但 `Object.keys(localStorage)` /
   `Object.getOwnPropertyNames(localStorage)` / `localStorage[key]` 这类 named property 访问
-  仍能看到随机键名和完整值（`武装位 + 16 位模块位图`，不是“无意义位图”）。
-- **marker 可被页面伪造**：页面只要知道格式，就能自己往 localStorage 写一个 shape 正确的值；
-  下一次加载时 hook 可能短暂武装，随后 agent 用 `0` marker 把它解除。页面可以借此判断扩展是否存在。
-  彻底解决需要把配置从扩展侧注入（service worker + `chrome.scripting`），不在当前纯 content-script 方案内。
+  仍能看到随机键名和完整值（v3 是 `dg` + 12 位 hex，编码的是武装位 + 17 位模块位图）。
+- **marker 编码不是机密性**：1.4.2 的 `dg` 只是固定 XOR + 校验，算法在开源代码里，页面可以解出配置，
+  也可以直接枚举 2^17 种组合；它只降低“一眼可读”的程度，不能当作“页面不知道配置”的安全边界。
+- **marker 可被页面伪造 / 旧安装残留**：1.4.4 起 agent 每次 `apply` 都会清掉本 origin 上
+  `k<8hex>` / `__vs` / `__dfh` 里除当前 `mkey` 外的 marker，未启用时全删；所以旧安装/页面预埋的
+  0 marker 不会永久让站点失效。但页面如果在 agent 跑完之后再写、或在 unload 时写，下一次加载仍可能
+  “第一帧不武装”，刷新一次即可恢复；无法防一个持续在每轮加载里清 storage 的页面。
 - **已启用站点的配置事件**：`dv:s` 只在“hook 启动时已武装且配置真的变化”时派发（弹窗改模块 / 关闭站点）。
   页面在这个站点上可以监听它；正常加载不会广播。
+- **通配符站点的 SLD 启发式**：`ui/popup.js` 用一张很小的 SLD 表猜基础域名，常见域名（如
+  `educoder.net`）没问题，但 `foo.github.io` 会猜成 `*.github.io`、`foo.gob.mx` 会猜成
+  `*.gob.mx`，一键“含所有子域”会覆盖不相关站点。1.4.4 起弹窗多了一个可编辑的基础域名输入框，
+  GitHub Pages / 多级公共后缀请手动改成 `foo.github.io` 之类；精确站点项为 `false` 时仍然优先关闭。
+- **多屏伪装是部分覆盖**：`screen.isExtended` 在武装时压 false（与 fullscreen 模块无关）；
+  `availWidth/Height/Left/Top`、`screenLeft/Top` 只在**假全屏**后改，页面在 `requestFullscreen()`
+  之前读仍是真实值；`screen.width` 是当前屏而不是主屏；Firefox 可能没有 `isExtended`/`availLeft`。
+- **`fsEvent` 关闭的副作用**：页面如果靠 `fullscreenchange` 事件设置 `isFullscreen`，关掉
+  “合成全屏事件”后会停在“未全屏”，即使 `fullscreenElement` 非空；这是该开关的预期取舍。
 - **跨 realm 的 `toString`**：被 Proxy 包住的原生函数在干净 realm 里调用会返回 `function () { [native code] }`，
   不含源码，但缺少函数名；与真正原生函数的 `function hasFocus() { [native code] }` 对比仍是一个细微特征。
 - **`isTrusted` 描述符**：`Object.getOwnPropertyDescriptor(e,'isTrusted')` 不再抛错，但拿到的
@@ -310,6 +331,8 @@ npm run test:firefox      # 临时安装 → 写站点开关 → 自测页 → �
   **样式表规则**不会应用。页面若靠 CSS 拉伸布局，画面可能不是它预期的样子（功能不受影响）。
 - **首次启用后的第一次加载**：marker 由 agent 在页面加载后写入；弹窗会自动刷新一次，刷新后的页面才武装。
   如果绕过弹窗直接打开一个从未记录过 marker 的新站点，第一次加载不保护，需手动刷新。
+- **旧安装残留的第一次加载**：1.4.4 会在第一次加载里清掉旧 marker，但当前文档的 hook 已经错过
+  document_start，所以仍需再刷新一次；第二次加载起正常武装。
 - **服务端判断**：答题节奏、心跳时间戳、IP/UA 变化这类，DOM 层碰不到
 - **媒体流**：摄像头、麦克风、屏幕共享、人脸识别
 - **原生客户端**：只能在浏览器页面里生效，Electron/客户端不行
@@ -330,11 +353,13 @@ npm run test:firefox      # 临时安装 → 写站点开关 → 自测页 → �
 manifest.json          MV3 清单
 src/hook.js            主世界：全部补丁（核心）
 src/agent.js           隔离世界：读 storage → 写 localStorage marker（同源标签共享）
-ui/popup.html|css|js   弹窗：总开关、站点开关、16 个模块开关、接管状态
+ui/popup.html|css|js   弹窗：总开关、站点开关、17 个模块开关、通配符基础域名、接管状态
 icons/                 16/32/48/128 图标
 tests/detector.html    17 项浏览器自测页
 tests/probe.html       20 项取证页（真机探针用）
-tools/hook-smoke.js    Node 假 DOM 单测（64 项）
+tools/hook-smoke.js    Node 假 DOM 单测（79 项）
+tools/agent-smoke.js   agent 单测（15 项：marker 清理 / status / 通配符）
+tools/popup-smoke.js   弹窗单测（10 项：通配符基础域名 / 精确站点优先级）
 tools/chrome-path.js   解析本机 Chrome 路径（Program Files / LOCALAPPDATA）
 tools/config-sync.js   三处模块表 / 版本号一致性校验
 tools/probe.js         CDP 真机探针（可对比原生基线）

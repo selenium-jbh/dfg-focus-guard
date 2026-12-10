@@ -135,7 +135,9 @@ function writeReadme(manifest) {
 
 \`\`\`bash
 node tools/config-sync.js                                   # 三处模块键名/默认值一致性
-node tools/hook-smoke.js                                    # Node 假 DOM 单测（64 项）
+node tools/hook-smoke.js                                    # Node 假 DOM 单测（79 项）
+node tools/agent-smoke.js                                   # agent 单测（15 项）
+node tools/popup-smoke.js                                    # 弹窗单测（10 项）
 node tools/firefox-test.js --ext=dist/firefox
 npx web-ext lint --source-dir dist/firefox
 \`\`\`

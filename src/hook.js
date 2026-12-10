@@ -86,7 +86,7 @@
         for (var i = 0, n = s.length; i < n; i++) {
           var k = null, v = null;
           try { k = NATIVE_STORAGE.key.call(s, i); } catch (e2) { k = null; }
-          if (!k || !/^k[0-9a-f]{8}$/.test(k)) { continue; }
+          if (!k || !isMarkerKey(k)) { continue; }
           try { v = NATIVE_STORAGE.get.call(s, k); } catch (e3) { v = null; }
           if (decodeMarker(v)) { MARKER_KEY = k; return; }
         }
@@ -103,6 +103,10 @@
   var MARKER_MAGIC = 'dg';
   var MARKER_V = 3;
   var MARKER_XOR = [0x6d, 0x1f, 0x93, 0x2a, 0xa7];
+  var MARKER_KEY_RE = /^k[0-9a-f]{8}$/;
+  function isMarkerKey(k) {
+    return k === '__vs' || k === '__dfh' || MARKER_KEY_RE.test(k);
+  }
 
   function markerSum(b, n) {
     var s = 0;
@@ -162,7 +166,7 @@
       for (var i = 0, n = store.length; i < n; i++) {
         var k = null, v = null;
         try { k = store.key(i); } catch (e1) { k = null; }
-        if (!k) { continue; }
+        if (!k || !isMarkerKey(k)) { continue; }
         try { v = store.getItem(k); } catch (e2) { v = null; }
         var m = decodeMarker(v);
         if (m) { MARKER_KEY = k; return m; }
@@ -555,7 +559,9 @@
     var SCR = W.screen;
     if (SCR) {
       overrideGetter(SCR, 'isExtended', function (nativeGet) {
-        return function () { return (ARMED && cfg.fullscreen) ? false : nativeGet.call(this); };
+        /* 多屏判定与“全屏状态”模块无关：只要本页武装就压成 false，
+           否则用户关掉 fullscreen 模块时会把副屏暴露出来。 */
+        return function () { return ARMED ? false : nativeGet.call(this); };
       });
       ['availLeft', 'availTop'].forEach(function (p) {
         overrideGetter(SCR, p, function (nativeGet) {

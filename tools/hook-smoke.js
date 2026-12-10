@@ -48,7 +48,7 @@ function packV2(cfg, armed) {
     if (!cfg[k] || i > 15) return;
     if (i < 8) lo |= (1 << i); else hi |= (1 << (i - 8));
   });
-  const bytes = [2, armed ? 1 : 0, hi & 0xff, lo & 0xff];
+  const bytes = [2, armed ? 1 : 0, lo & 0xff, hi & 0xff];
   let sum = 0;
   for (const b of bytes) sum = (sum * 31 + b) & 0xff;
   bytes.push(sum);
@@ -261,7 +261,7 @@ function build(opts) {
   const storage = new D.FakeStorage();
   const calls = { log: 0, nativeTimeouts: 0, nativeIntervals: 0 };
 
-  if (opts.marker) storage.setItem('__vs', opts.marker);
+  if (opts.marker) storage.setItem(opts.markerKey || '__vs', opts.marker);
 
   win.document = doc;
   win.screen = new D.FakeScreen();
@@ -355,6 +355,18 @@ check('v2 marker（16 位）仍能武装，新模块取默认值', () => {
 check('旧格式 marker 仍能武装（升级兼容）', () => {
   const L = build({ marker: packLegacy(BASE_CFG, true) });
   return [L.doc.hidden === false, 'legacy'];
+});
+check('非 marker 键名（页面自埋）不会被认领', () => {
+  const N = build({ marker: pack(BASE_CFG, true), markerKey: 'stalekey' });
+  return [N.doc.hidden === true, 'stalekey'];
+});
+check('k<8hex> 键名仍会被认领', () => {
+  const K = build({ marker: pack(BASE_CFG, true), markerKey: 'k1234abcd' });
+  return [K.doc.hidden === false, 'k1234abcd'];
+});
+check('旧版短明文（8 位）仍能武装', () => {
+  const E = build({ marker: '1' + '1'.repeat(8), markerKey: 'k1234abcd' });
+  return [E.doc.hidden === false, '8-bit'];
 });
 
 check('document.hidden 为 false', () => A.doc.hidden === false);
@@ -536,12 +548,24 @@ check('假全屏时 innerWidth = screen.width', () => [A.win.innerWidth === 1920
 check('假全屏时 outerWidth = screen.width（不再是 +8）', () => [A.win.outerWidth === 1920, String(A.win.outerWidth)]);
 check('假全屏时 screenX = 0', () => [A.win.screenX === 0, String(A.win.screenX)]);
 check('武装时 screen.isExtended 压成 false', () => [A.win.screen.isExtended === false, String(A.win.screen.isExtended)]);
+check('screen.isExtended 不受 fullscreen 模块开关影响', () => {
+  const S = build({ marker: pack(Object.assign({}, BASE_CFG, { fullscreen: false }), true) });
+  return [S.win.screen.isExtended === false, String(S.win.screen.isExtended)];
+});
 check('假全屏时 screenLeft = 0', () => [A.win.screenLeft === 0, String(A.win.screenLeft)]);
 check('假全屏时 availWidth/Height 对齐主屏（无任务栏差）', () => [
   A.win.screen.availWidth === 1920 && A.win.screen.availHeight === 1080,
   A.win.screen.availWidth + 'x' + A.win.screen.availHeight
 ]);
 check('假全屏时 availLeft/Top = 0', () => [A.win.screen.availLeft === 0 && A.win.screen.availTop === 0]);
+
+const FE = build({ marker: pack(Object.assign({}, BASE_CFG, { fsEvent: false }), true) });
+let feHits = 0;
+FE.doc.addEventListener('fullscreenchange', () => { feHits++; });
+check('fsEvent=false：requestFullscreen 仍设置 fullscreenElement', () => {
+  FE.doc.documentElement.requestFullscreen();
+  return [!!FE.doc.fullscreenElement];
+});
 
 console.log('-- 指针锁定 --');
 check('requestPointerLock 后 pointerLockElement 非空', () => {
@@ -684,6 +708,7 @@ T.win.clearTimeout(fallbackId);
   check('合成 fullscreenchange 的 isTrusted 为 true（异步派发）', () => [fsSeen === true, String(fsSeen)]);
   check('document.onfullscreenchange 属性处理器会跑（异步派发）', () => [fsPropCount === 1, 'hits ' + fsPropCount]);
   check('isTrusted 的 getOwnPropertyDescriptor 不抛 TypeError', () => [fsGopdErr === null, fsGopdErr && fsGopdErr.message]);
+  check('fsEvent=false：不补发 fullscreenchange', () => [feHits === 0, 'hits ' + feHits]);
 
   console.log(`\n结果：通过 ${pass} 项，失败 ${fail} 项`);
   process.exit(fail ? 1 : 0);

@@ -46,15 +46,14 @@
   // 默认不启用任何站点
   var DEFAULT_SITES = {};
 
-  /* 新格式：1 位武装 + 16 位模块，共 17 字符；
-     旧版格式带 “|<token>” 后缀，仍兼容读取（token 不再使用）。 */
-  var MARKER_RE = /^[01][01]{16}(\|[0-9a-f]{8,16})?$/;
-  /* v2：值不再是可读位串，而是 'dg' + hex(字节 XOR 固定表)，
-     字节 = [版本, 武装位, 模块高位, 模块低位, 校验]。与 hook 侧保持一致。 */
+  var MARKER_KEY_RE = /^k[0-9a-f]{8}$/;
   var MARKER_V = 3;
   var MARKER_XOR = [0x6d, 0x1f, 0x93, 0x2a, 0xa7];
   var MARKER_MAGIC = 'dg';
-  var MARKER_V2_RE = /^dg(?:[0-9a-f]{10}|[0-9a-f]{12})$/;
+
+  function isMarkerKey(k) {
+    return k === '__vs' || k === '__dfh' || MARKER_KEY_RE.test(k);
+  }
 
   function markSum(b, n) {
     var s = 0;
@@ -62,12 +61,11 @@
     return s;
   }
 
-  function decodeArmed(v) {
-    if (typeof v !== 'string' || !v) { return null; }
-    if (MARKER_RE.test(v)) { return v.charAt(0) === '1'; }
-    var low = v.toLowerCase();
-    if (!MARKER_V2_RE.test(low)) { return null; }
-    var hex = low.substring(2), b = [];
+  function decodeMarkerV2(raw) {
+    if (raw.charAt(0) !== MARKER_MAGIC.charAt(0) || raw.charAt(1) !== MARKER_MAGIC.charAt(1)) { return null; }
+    var hex = raw.substring(2).toLowerCase();
+    if (!/^[0-9a-f]{10}$/.test(hex) && !/^[0-9a-f]{12}$/.test(hex)) { return null; }
+    var b = [];
     for (var i = 0; i < hex.length; i += 2) {
       b.push(parseInt(hex.substring(i, i + 2), 16) ^ MARKER_XOR[(i / 2) % MARKER_XOR.length]);
     }
@@ -75,7 +73,47 @@
     var groups = ver === 2 ? 2 : (ver === 3 ? 3 : 0);
     if (!groups || b.length !== groups + 3) { return null; }
     if (markSum(b, b.length - 1) !== b[b.length - 1]) { return null; }
-    return b[1] === 1;
+    var out = { armed: b[1] === 1, cfg: {}, token: '' };
+    for (var n = 0; n < KEYS.length; n++) {
+      var g = n >> 3;
+      if (g >= groups) { out.cfg[KEYS[n]] = !!DEFAULT_CFG[KEYS[n]]; continue; }
+      out.cfg[KEYS[n]] = (((b[2 + g] >> (n & 7)) & 1) === 1);
+    }
+    return out;
+  }
+
+  /* 与 hook 侧 decodeMarker 完全一致：v2/v3 的 dg 编码 + 旧版明文 8–17 位。 */
+  function decodeMarker(raw) {
+    if (typeof raw !== 'string' || !raw) { return null; }
+    var v2 = null;
+    try { v2 = decodeMarkerV2(raw); } catch (e0) { v2 = null; }
+    if (v2) { return v2; }
+    var bar = raw.indexOf('|');
+    var head = bar < 0 ? raw : raw.substring(0, bar);
+    var token = bar < 0 ? '' : raw.substring(bar + 1);
+    var bitsLen = head.length - 1;
+    if (bitsLen < 8 || bitsLen > KEYS.length) { return null; }
+    var flag = head.charAt(0);
+    if (flag !== '0' && flag !== '1') { return null; }
+    var out = { armed: flag === '1', cfg: {}, token: '' };
+    for (var i = 0; i < KEYS.length; i++) {
+      if (i >= bitsLen) { out.cfg[KEYS[i]] = !!DEFAULT_CFG[KEYS[i]]; continue; }
+      var c = head.charAt(i + 1);
+      if (c !== '0' && c !== '1') { return null; }
+      out.cfg[KEYS[i]] = c === '1';
+    }
+    out.token = /^[0-9a-f]{6,16}$/.test(token) ? token : '';
+    return out;
+  }
+
+  function sameConfig(a, b) {
+    var ma = decodeMarker(a), mb = decodeMarker(b);
+    if (!ma || !mb) { return false; }
+    if (ma.armed !== mb.armed) { return false; }
+    for (var i = 0; i < KEYS.length; i++) {
+      if (!!ma.cfg[KEYS[i]] !== !!mb.cfg[KEYS[i]]) { return false; }
+    }
+    return true;
   }
 
   function packMarker(cfg, armed) {
@@ -97,9 +135,6 @@
   /* 本 frame 启动时 hook 实际读到的 marker（决定 hook 是否武装、配置是什么）。
      之后的 dv:s 只在“hook 启动时确实武装了、且配置真的变了”时发送，
      这样正常加载不会向页面广播配置。 */
-  function markerHead(v) {
-    return (typeof v === 'string') ? v.split('|')[0] : null;
-  }
 
   function scanBootMarker() {
     var names = ['local', 'session'];
@@ -109,8 +144,9 @@
       try {
         for (var i = 0, len = s.length; i < len; i++) {
           var k = s.key(i);
-          var v = k ? s.getItem(k) : null;
-          if (typeof v === 'string' && (MARKER_RE.test(v) || MARKER_V2_RE.test(v.toLowerCase()))) { return v; }
+          if (!k || !isMarkerKey(k)) { continue; }
+          var v = s.getItem(k);
+          if (decodeMarker(v)) { return v; }
         }
       } catch (e) {}
     }
@@ -118,7 +154,8 @@
   }
 
   var bootPacked = scanBootMarker();
-  var bootArmed = decodeArmed(bootPacked) === true;
+  var bootM = decodeMarker(bootPacked);
+  var bootArmed = !!(bootM && bootM.armed);
 
   function hostKey() {
     try { return String(location.host || '').toLowerCase(); } catch (e) { return ''; }
@@ -133,12 +170,6 @@
       }
     }
     return out;
-  }
-
-  function bits(cfg) {
-    var s = '';
-    for (var i = 0; i < KEYS.length; i++) { s += cfg[KEYS[i]] ? '1' : '0'; }
-    return s;
   }
 
   function randomHex(bytes) {
@@ -169,31 +200,32 @@
     try { return name === 'local' ? localStorage : sessionStorage; } catch (e) { return null; }
   }
 
-  function readMarker(key, store) {
-    try { return (key && store) ? store.getItem(key) : null; } catch (e) { return null; }
-  }
-
   function writeMarker(key, value, store) {
     try { if (key && store) { store.setItem(key, value); } } catch (e) {}
   }
 
-  /* 清掉历史版本 / 旧名字留在 sessionStorage 的 marker。
-     如果当前主存储就是 sessionStorage（localStorage 不可用），保留当前 key。 */
-  function cleanupLegacyMarkers(key, primary) {
-    var s = storage('session');
-    if (!s) { return; }
-    try {
-      var doomed = [];
-      for (var i = 0; i < s.length; i++) {
-        var k = s.key(i);
-        if (!k) { continue; }
-        if (s === primary && k === key) { continue; }
-        if (LEGACY_KEYS.indexOf(k) >= 0 || MARKER_RE.test(String(s.getItem(k) || ''))) {
-          doomed.push(k);
+  /* 清掉本 origin 上所有“外来/过期”的 marker：旧版本、页面预埋、多 frame 竞态
+     产生的不同 key，以及 sessionStorage 里的历史标记。已启用时只保留当前 mkey
+     （写在主存储里）；未启用时全部删掉。非 marker 形状的页面数据不动。 */
+  function cleanupMarkers(keepKey, keepStore) {
+    var names = ['local', 'session'];
+    for (var n = 0; n < names.length; n++) {
+      var s = storage(names[n]);
+      if (!s) { continue; }
+      try {
+        var doomed = [];
+        for (var i = 0; i < s.length; i++) {
+          var k = s.key(i);
+          if (!k) { continue; }
+          if (keepKey && s === keepStore && k === keepKey) { continue; }
+          var v = s.getItem(k);
+          if (LEGACY_KEYS.indexOf(k) >= 0 || (isMarkerKey(k) && decodeMarker(v))) {
+            doomed.push(k);
+          }
         }
-      }
-      for (var j = 0; j < doomed.length; j++) { s.removeItem(doomed[j]); }
-    } catch (e) {}
+        for (var j = 0; j < doomed.length; j++) { s.removeItem(doomed[j]); }
+      } catch (e) {}
+    }
   }
 
   function findMarker() {
@@ -204,9 +236,9 @@
       try {
         for (var i = 0, len = s.length; i < len; i++) {
           var k = s.key(i);
-          if (!k) { continue; }
+          if (!k || !isMarkerKey(k)) { continue; }
           var v = s.getItem(k);
-          if (typeof v === 'string' && MARKER_RE.test(v)) {
+          if (decodeMarker(v)) {
             return { key: k, value: v, store: names[n] };
           }
         }
@@ -273,25 +305,22 @@
     var session = storage('session');
     var primary = local || session;
 
-    var prevLocal = readMarker(mkey, local);
-    var prevSession = readMarker(mkey, session);
-    var prev = prevLocal !== null ? prevLocal : prevSession;
-    var hadMarker = prev !== null;
-
     var packed = packMarker(cfg, armed);
 
-    /* 已启用：写 marker（首次启用只写，不广播，刷新后 hook 武装）；
-       曾经启用过、现在关闭：写 0 marker，让当前页 hook 热更新解除武装。 */
-    if (armed || hadMarker) {
-      writeMarker(mkey, packed, primary);
-      cleanupLegacyMarkers(mkey, primary);
+    /* 已启用：写当前 mkey，并清掉本 origin 上所有其他 marker；
+       未启用：把所有 marker 全删掉（含 mkey），下次加载保持 unarmed。 */
+    if (armed) {
+      if (primary) { writeMarker(mkey, packed, primary); }
+      cleanupMarkers(mkey, primary);
+    } else {
+      cleanupMarkers(null, null);
     }
 
     /* 只有“本 frame 的 hook 启动时就已武装”且配置真的变了才广播：
        · 未启用站点 / 首次启用（hook 根本没装）不广播，页面无法自武装；
        · 正常加载时 marker 与配置一致，不广播；
        · 弹窗改模块或关闭站点时，才做当前页热更新。 */
-    if (bootArmed && markerHead(packed) !== markerHead(bootPacked)) {
+    if (bootArmed && !sameConfig(packed, bootPacked)) {
       bootPacked = packed;
       dispatchPacked(packed);
     }
@@ -331,6 +360,7 @@
       }
       if (msg.type === 'dfg:status') {
         var m = findMarker();
+        var mm = m ? decodeMarker(m.value) : null;
         try {
           reply({
             ok: true,
@@ -338,7 +368,7 @@
             /* 反映本 frame 的 hook 启动时是否真的武装（marker 可能刚由本 agent 写入，
                但当前文档的 hook 已经错过 document_start，不能算“已接管”）。 */
             armed: bootArmed,
-            markerArmed: !!(m && m.value.charAt(0) === '1'),
+            markerArmed: !!(mm && mm.armed),
             marker: m ? m.value.length : 0
           });
         } catch (e) {}

@@ -37,7 +37,7 @@
 
 ```bash
 npm run check   # 语法 + 三处模块表/版本一致性
-npm test        # 64 项断言
+npm test        # 79 项 hook + 15 项 agent + 10 项 popup 断言
 ```
 
 涉及事件拦截或全屏逻辑的改动，再跑一遍浏览器自测页：

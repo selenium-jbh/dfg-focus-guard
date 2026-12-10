@@ -1,10 +1,13 @@
 {
   "manifest_version": 3,
   "name": "DFG 焦点守护",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "让页面始终认为标签页可见、窗口有焦点、仍在全屏、鼠标未离开、控制台未打开。按站点开关，默认不启用任何站点。",
   "minimum_chrome_version": "111",
-  "permissions": ["storage", "tabs"],
+  "permissions": [
+    "storage",
+    "tabs"
+  ],
   "action": {
     "default_popup": "ui/popup.html",
     "default_title": "DFG 焦点守护"
@@ -17,8 +20,14 @@
   },
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*", "file:///*"],
-      "js": ["src/hook.js"],
+      "matches": [
+        "http://*/*",
+        "https://*/*",
+        "file:///*"
+      ],
+      "js": [
+        "src/hook.js"
+      ],
       "run_at": "document_start",
       "all_frames": true,
       "match_about_blank": true,
@@ -26,8 +35,14 @@
       "world": "MAIN"
     },
     {
-      "matches": ["http://*/*", "https://*/*", "file:///*"],
-      "js": ["src/agent.js"],
+      "matches": [
+        "http://*/*",
+        "https://*/*",
+        "file:///*"
+      ],
+      "js": [
+        "src/agent.js"
+      ],
       "run_at": "document_start",
       "all_frames": true,
       "match_about_blank": true,
