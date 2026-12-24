@@ -228,19 +228,21 @@
 
   function buildGrid() {
     var grid = $('grid');
+    var tip = $('desc-tip');
+    function showTip(text) {
+      if (!tip) { return; }
+      tip.textContent = text || '悬停查看说明';
+      tip.title = text || '';
+    }
     grid.innerHTML = '';
     MODULES.forEach(function (m) {
       var row = document.createElement('div');
       row.className = 'row';
+      row.title = m.name + '：' + m.desc;
 
-      var label = document.createElement('div');
-      label.className = 'label';
-      var b = document.createElement('b');
-      b.textContent = m.name;
-      var i = document.createElement('i');
-      i.textContent = m.desc;
-      label.appendChild(b);
-      label.appendChild(i);
+      var name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = m.name;
 
       var sw = document.createElement('label');
       sw.className = 'sw small';
@@ -253,11 +255,15 @@
         cfg[m.key] = input.checked;
         save({ cfg: cfg });
       });
+      input.addEventListener('focus', function () { showTip(m.desc); });
+      input.addEventListener('blur', function () { showTip(''); });
+      row.addEventListener('mouseenter', function () { showTip(m.desc); });
+      row.addEventListener('mouseleave', function () { showTip(''); });
       var span = document.createElement('span');
       sw.appendChild(input);
       sw.appendChild(span);
 
-      row.appendChild(label);
+      row.appendChild(name);
       row.appendChild(sw);
       grid.appendChild(row);
     });

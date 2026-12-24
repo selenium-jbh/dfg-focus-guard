@@ -13,17 +13,30 @@
 html, body {
   margin: 0;
   padding: 0;
-  width: 336px;
+  width: 360px;
   background: var(--bg);
   color: var(--txt);
-  font: 13px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  font: 13px/1.45 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+html { overflow-x: hidden; }
+
+/* Chrome 弹窗最高 600px：固定高度 + 纵向 flex，头部/站点卡/页脚固定，模块区按需内部滚动。
+   以前是普通文档流，17 个模块把总高撑到 1200+，超出 600 的部分直接被裁掉。 */
+body {
+  height: 600px;
+  max-height: 600px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 header {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px 10px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -54,20 +67,27 @@ header {
 }
 .sw input:checked + span { background: rgba(74, 222, 128, .35); }
 .sw input:checked + span::before { transform: translateX(20px); background: var(--on); }
+.sw.small input:checked + span::before { transform: translateX(16px); }
 
 .site {
-  margin: 12px 14px; padding: 10px 12px;
+  flex: none;
+  margin: 10px 12px 8px;
+  padding: 8px 10px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
 }
 .site-host {
   font-family: ui-monospace, Consolas, monospace;
   font-size: 12.5px; color: #cfe0f3;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  margin-bottom: 8px;
+  min-height: 18px;
 }
-.site-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.site-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
+.inline { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .wildcard-input {
-  flex: 1; min-width: 0; padding: 4px 7px;
+  flex: 1; min-width: 0; padding: 3px 7px;
   background: #0e141d; color: #cfe0f3;
   border: 1px solid var(--line); border-radius: 6px;
   font: 12px/1.4 ui-monospace, Consolas, monospace;
@@ -75,25 +95,64 @@ header {
 .wildcard-input:disabled { opacity: .5; }
 .wildcard-input:focus { outline: none; border-color: #2d4a63; }
 .muted { color: var(--muted); font-size: 12px; }
+.muted.tiny, .tiny { font-size: 11px; }
+.muted.ok { color: var(--on); }
+.muted.warn { color: #fbbf24; }
 
-.grid { padding: 2px 10px 6px; display: grid; gap: 2px; }
+.grid-head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 14px 5px;
+  font-size: 12px;
+  letter-spacing: .3px;
+}
+.grid-head .tip {
+  min-width: 0;
+  max-width: 250px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+
+/* 两列紧凑开关矩阵：17 项全部一屏可见，不需要滚动去找开关 */
+.grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 12px 6px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: 28px;
+  gap: 3px 6px;
+  align-content: start;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
 
 .row {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 10px; padding: 6px 4px; border-radius: 8px;
+  gap: 6px; padding: 0 8px; border-radius: 8px; min-width: 0;
 }
-.row:hover { background: rgba(255, 255, 255, .025); }
-.row .label { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.row .label b { font-weight: 500; font-size: 12.5px; }
-.row .label i {
-  font-style: normal; color: var(--muted); font-size: 11px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.row:hover, .row:focus-within { background: rgba(255, 255, 255, .045); }
+.row .name {
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
-footer { padding: 8px 14px 14px; border-top: 1px solid var(--line); }
+footer {
+  flex: none;
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--line);
+}
 
 .btn {
-  width: 100%; padding: 8px 10px; cursor: pointer;
+  width: 100%; padding: 7px 10px; cursor: pointer;
   background: #17202c; color: #cfe0f3;
   border: 1px solid #263242; border-radius: 9px;
   font: inherit; font-size: 12.5px; transition: .15s;
@@ -101,10 +160,8 @@ footer { padding: 8px 14px 14px; border-top: 1px solid var(--line); }
 .btn:hover { background: #1d2937; border-color: #33445a; }
 .btn:active { transform: translateY(1px); }
 
-.hint { margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
-
 .ver {
-  margin: 8px 0 0;
+  margin: 6px 0 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -113,3 +170,8 @@ footer { padding: 8px 14px 14px; border-top: 1px solid var(--line); }
 }
 .ver a { color: #7fb2ff; text-decoration: none; }
 .ver a:hover { text-decoration: underline; }
+
+/* 细滚动条（万一系统字体偏大导致内部滚动） */
+.grid::-webkit-scrollbar { width: 6px; }
+.grid::-webkit-scrollbar-thumb { background: #263242; border-radius: 3px; }
+.grid::-webkit-scrollbar-track { background: transparent; }

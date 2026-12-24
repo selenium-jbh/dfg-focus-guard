@@ -11,7 +11,7 @@
       <span class="dot" id="dot"></span>
       <strong>DFG 焦点守护</strong>
     </div>
-    <label class="sw">
+    <label class="sw" title="总开关">
       <input type="checkbox" id="global">
       <span></span>
     </label>
@@ -21,19 +21,22 @@
     <div class="site-host" id="host">读取中…</div>
     <div class="site-row">
       <span class="muted" id="site-state">—</span>
-      <label class="sw small">
+      <label class="sw small" title="本站启用 / 停用">
         <input type="checkbox" id="site">
         <span></span>
       </label>
     </div>
-    <div class="site-row" style="margin-top:8px">
+    <div class="site-row">
       <span class="muted" id="tab-state">—</span>
-      <label class="sw small" title="file:// 页面自动启用（需在扩展详情里允许访问文件网址）">
-        <input type="checkbox" id="file-auto">
-        <span></span>
-      </label>
+      <span class="inline">
+        <span class="muted tiny">file:// 自动</span>
+        <label class="sw small" title="file:// 页面自动启用（需在扩展详情里允许访问文件网址）">
+          <input type="checkbox" id="file-auto">
+          <span></span>
+        </label>
+      </span>
     </div>
-    <div class="site-row" style="margin-top:8px">
+    <div class="site-row">
       <input id="wildcard-base" class="wildcard-input" type="text" spellcheck="false"
              placeholder="example.com"
              title="通配符基础域名：例如 educoder.net；GitHub Pages 等请填 foo.github.io">
@@ -42,15 +45,18 @@
         <span></span>
       </label>
     </div>
-    <div class="muted" id="wildcard-hint" style="margin-top:6px;font-size:11px">含所有子域</div>
-    <div class="muted" id="file-auto-hint" style="margin-top:6px;font-size:11px">右侧开关：file:// 页面自动启用</div>
+    <div class="muted tiny" id="wildcard-hint">含所有子域</div>
   </section>
+
+  <div class="grid-head">
+    <span>功能开关</span>
+    <span class="muted tiny tip" id="desc-tip">悬停查看说明</span>
+  </div>
 
   <section class="grid" id="grid"></section>
 
   <footer>
-    <button id="reload" class="btn">刷新当前页使设置生效</button>
-    <p class="hint">首次使用：先在本页点一次插件图标授予访问权限，再刷新页面。</p>
+    <button id="reload" class="btn" title="首次使用：先在本页点一次插件图标授予访问权限，再刷新页面">刷新当前页使设置生效</button>
     <p class="ver">
       <span id="ver">v—</span>
       <a id="check-update" href="#" target="_blank" rel="noreferrer">检查更新</a>
