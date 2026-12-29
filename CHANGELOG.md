@@ -1,5 +1,39 @@
 # 更新日志
 
+## 1.4.7
+
+按外部评审意见补一批可落地的不足，并把仍在的边界写清楚。
+
+### 修复 / 加固
+
+- **窗口坐标不再等假全屏才归零**：`screenX / screenY / screenLeft / screenTop` 改为只要本页武装就报 0
+  （此前只有 `requestFullscreen()` 之后才归零，副屏用户在进全屏前读窗口偏移会暴露在第二块屏）。
+  未武装时仍是原生值。`availWidth/Height/Left/Top` 仍只在假全屏后对齐主屏。
+- **文档一致性自动化**：`tools/config-sync.js` 新增「文档一致性」一节，校验
+  README 的模块数（17）、位图位宽（17）、弹窗版本示例（v1.4.7）、install 文档版本、README.en 的
+  模块数与位宽 —— 以前这些数字靠手改，1.4.6 时还漂着 16 位 / 15 项 agent / v1.4.4。
+- **文档同步**：README.md / README.en.md / CONTRIBUTING.md / docs/install-without-flag.md 的
+  模块位宽（16→17）、单测数（hook 79→82、agent 15→17）、版本号全部对齐；
+  安装方式 B 下补了“双击 .html / 从其它程序唤醒的 Chrome 不带参数，扩展会消失”的说明。
+
+### 边界补充（README「已知边界」新增 / 修正）
+
+- 多屏：`screenX/Y/Left/Top` 武装即归零（换来的代价是单屏未全屏时也报 0）；`avail*` 仍只跟假全屏走；
+  `screen.width` 是当前屏；Firefox 可能没有 `isExtended`/`availLeft`。
+- 键盘覆盖是白名单：只吞 F5/F11/F12、Ctrl+R/W、Ctrl+Shift+I/J/C/K、Alt+←/→；Ctrl+C/V/X/A 等仍送达页面，
+  `clipboard` 模块只是解除封锁、不隐藏事件。
+- `document.activeElement` 轮询未覆盖。
+- 仍然无解（如实写明，不假装能修）：原型自省 / 干净 iframe 对比、marker 可枚举可伪造、
+  合成事件内部槽差异、`isTrusted` getter 直调、纯 CSS `:fullscreen` 规则、服务端行为、媒体流、原生客户端、
+  `debugger` 时序反调试、社区验证度低。
+- 关于跨 realm `toString`：1.4.x 的补丁函数已用 Proxy 包住原生函数，干净 realm 里读回来是
+  `function () { [native code] }`、**不会**泄露源码（只是少了函数名）；只有不支持 Proxy 的降级路径才会暴露源码。
+
+### 测试
+
+- hook 单测 79 → **82**：新增「武装但未全屏时 screenX/Y、screenLeft/Top 已归零」「未武装时窗口坐标保持原生」。
+- agent 17、popup 10 不变；Chrome / Firefox 真机与产物校验见本次提交说明。
+
 ## 1.4.6
 
 弹窗排版修复：功能开关不再被裁掉。

@@ -378,6 +378,13 @@ check('window.blur() 在武装时无效', () => {
   return [A.win.__blurred === false];
 });
 check('outerWidth = innerWidth + 8', () => [A.win.outerWidth - A.win.innerWidth === 8, A.win.outerWidth]);
+/* 1.4.7：窗口坐标不再等假全屏才归零 —— 武装后（还没 requestFullscreen）就必须是 0 */
+check('武装但未全屏时 screenX / screenY 已归零', () => [
+  A.win.screenX === 0 && A.win.screenY === 0, String(A.win.screenX) + ',' + String(A.win.screenY)
+]);
+check('武装但未全屏时 screenLeft / screenTop 已归零', () => [
+  A.win.screenLeft === 0 && A.win.screenTop === 0, String(A.win.screenLeft) + ',' + String(A.win.screenTop)
+]);
 
 console.log('-- 原生性伪装（v1 的指纹）--');
 check('hidden getter 的 toString 带 "get "（与原生一致）', () => {
@@ -624,6 +631,10 @@ check('Object.getOwnPropertyNames(window) 里没有 dfg 痕迹', () => [
 console.log('== B. 没有 marker：不武装、不接受页面自武装 ==');
 const B = build({ marker: null });
 check('无 marker 时保持待命', () => B.doc.hidden === true);
+check('未武装时窗口坐标保持原生（不碰不等于乱改）', () => [
+  B.win.screenX === 40 && B.win.screenLeft === 40 && B.win.screen.isExtended === true,
+  String(B.win.screenX) + '/' + String(B.win.screenLeft) + '/' + String(B.win.screen.isExtended)
+]);
 check('无 marker 时页面派发 dv:s 不会武装', () => {
   B.doc.dispatchEvent(new B.D.FakeCustomEvent('dv:s', { detail: { s: pack(BASE_CFG, true) } }));
   B.doc.dispatchEvent(new B.D.FakeCustomEvent('dv:s', { detail: { armed: true, cfg: BASE_CFG } }));

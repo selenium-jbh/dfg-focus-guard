@@ -5,7 +5,7 @@
 
 - 纯前端、无后台、**不联网**，权限只有 `storage` 和 `tabs`
 - 默认**不对任何站点生效**，按站点单独开关
-- 17 个模块可单独开关，三层自测（Node 单测 79 项 hook + 15 项 agent + 10 项 popup + 真机探针 + 浏览器自测页 17 项）
+- 17 个模块可单独开关，三层自测（Node 单测 82 项 hook + 17 项 agent + 10 项 popup + 真机探针 + 浏览器自测页 17 项）
 
 ---
 
@@ -87,7 +87,7 @@
 没有 `window.__DFG_HOOK__`（要开 `调试接口` 模块才有）、没有 `data-dfg` 属性、没有可疑全局变量。
 站点没启用时 hook 在 `document_start` 读完 marker 就直接返回：**一行补丁都不打**。
 
-启用后，agent 把 `武装位 + 16 位模块位图` 写进同源 `localStorage` 的随机键（新标签页也能零时差武装），
+启用后，agent 把 `武装位 + 17 位模块位图` 写进同源 `localStorage` 的随机键（新标签页也能零时差武装），
 hook 对这个键的 `getItem` / `setItem` / `key()` / `length` 全部隐身；但 `Object.keys()` / `storage[key]`
 这类 named property 访问仍能看到它（`sessionStorage` 也一样），见[已知边界](#已知边界)。
 配置只在“已武装页面且模块/站点开关真的变化”时通过 `dv:s` 做热更新；正常加载不广播。
@@ -115,6 +115,7 @@ chrome.exe --load-extension="C:\path\to\dfg-focus-guard"
 把这条命令写进 Chrome 快捷方式的“目标”里即可。注意：
 
 - 用这种方式启动时，如果 Chrome 已经在运行，参数不会生效，要先完全退出 Chrome
+- **双击 `.html` 文件、从聊天软件里点链接等唤醒的 Chrome 不带这个参数，扩展会整个消失**；遇到时完全退出 Chrome，再从带参数的快捷方式打开即可。想长期稳定请用方式 A
 - Chrome 137 起官方移除了 `--load-extension`，新版本请用方式 A（步骤见 [docs/install-without-flag.md](docs/install-without-flag.md)）
 
 ### 方式 C：Firefox 128+（同一份源码，单独打包）
@@ -159,7 +160,7 @@ npm run build:firefox  # 生成 dist/firefox/ 与 dist/*.xpi
 
 | 渠道 | 做法 | 适合 |
 |---|---|---|
-| 弹窗版本号 | 点插件图标，底部显示 `v1.4.4`，旁边「检查更新」直接打开 Releases 页 | 想知道自己装的是哪版 |
+| 弹窗版本号 | 点插件图标，底部显示 `v1.4.7`，旁边「检查更新」直接打开 Releases 页 | 想知道自己装的是哪版 |
 | GitHub Watch | 仓库页 **Watch → Custom → Releases**，之后每个 Release 会发邮件 | 想被通知（推荐给同学） |
 | 更新脚本 | `tools/update.ps1 -CheckOnly`，会打印「已装版本 / 最新版本」 | Windows，想一条命令查 |
 
@@ -238,7 +239,7 @@ __DFG_HOOK__.state()
    `selectstart` 和 F12 等按键直接失效，让页面无法禁用右键与复制。
 
 站点是否启用由隔离世界（`src/agent.js`）从 `chrome.storage` 读取后写到同源 `localStorage`
-的一个随机键里（值 = `武装位 + 16 位模块位图`）。主世界在 `document_start` 同步扫描认领：
+的一个随机键里（值 = `武装位 + 17 位模块位图`）。主世界在 `document_start` 同步扫描认领：
 marker 的武装位为 1 才安装补丁，否则直接返回，未启用站点完全看不到 hook 的痕迹。
 `localStorage` 同源标签共享，所以新标签页第一次加载也能零时差武装；首次启用站点时由 agent
 先写 marker，弹窗会自动刷新一次让新页面武装。agent 每次 `apply` 还会清理旧 key / 旧格式 / 旧安装残留，
@@ -250,7 +251,7 @@ marker 的武装位为 1 才安装补丁，否则直接返回，未启用站点�
 
 ```bash
 npm run check     # 语法检查 + 三处模块表/版本号一致性校验
-npm test          # Node 假 DOM 单测：79 项 hook + 15 项 agent + 10 项 popup
+npm test          # Node 假 DOM 单测：82 项 hook + 17 项 agent + 10 项 popup
 ```
 
 真机探针（需要本机装 Chrome，会自己起静态服务器 + 拉起浏览器）：
@@ -315,10 +316,17 @@ npm run test:firefox      # 临时安装 → 写站点开关 → 自测页 → �
   `*.gob.mx`，一键“含所有子域”会覆盖不相关站点。1.4.4 起弹窗多了一个可编辑的基础域名输入框，
   GitHub Pages / 多级公共后缀请手动改成 `foo.github.io` 之类；精确站点项为 `false` 时仍然优先关闭。
 - **多屏伪装是部分覆盖**：`screen.isExtended` 在武装时压 false（与 fullscreen 模块无关）；
-  `availWidth/Height/Left/Top`、`screenLeft/Top` 只在**假全屏**后改，页面在 `requestFullscreen()`
-  之前读仍是真实值；`screen.width` 是当前屏而不是主屏；Firefox 可能没有 `isExtended`/`availLeft`。
+  `screenX/screenY/screenLeft/screenTop` 自 1.4.7 起**武装即归零**（不再等假全屏，副屏窗口偏移在
+  进全屏前也不泄露——代价是单屏未全屏时窗口坐标也从 0~10 变成 0）；`availWidth/Height/Left/Top`
+  仍只在**假全屏**后对齐主屏；`screen.width` 是当前屏而不是主屏；Firefox 可能没有
+  `isExtended`/`availLeft`。
 - **`fsEvent` 关闭的副作用**：页面如果靠 `fullscreenchange` 事件设置 `isFullscreen`，关掉
   “合成全屏事件”后会停在“未全屏”，即使 `fullscreenElement` 非空；这是该开关的预期取舍。
+- **键盘覆盖是白名单**：`hotkeys` 只在 document 捕获阶段吞真实事件，且仅限 F5/F11/F12、Ctrl+R/W、
+  Ctrl+Shift+I/J/C/K、Alt+←/→。`Ctrl+C/V/X/A` 等其余按键照常送达页面——如果监考方把“复制/粘贴”
+  本身记作违规，扩展拦不住（`clipboard` 模块只是解除页面对右键/复制的封锁，不等于隐藏这些事件）。
+- **`document.activeElement` 轮询不在覆盖范围**：只伪造了可见性/焦点/全屏读数，没有改焦点元素；
+  页面若用 activeElement 是否落到 body 之类的方式推断失焦，可能看出差别。
 - **跨 realm 的 `toString`**：被 Proxy 包住的原生函数在干净 realm 里调用会返回 `function () { [native code] }`，
   不含源码，但缺少函数名；与真正原生函数的 `function hasFocus() { [native code] }` 对比仍是一个细微特征。
 - **`isTrusted` 描述符**：`Object.getOwnPropertyDescriptor(e,'isTrusted')` 不再抛错，但拿到的
@@ -357,8 +365,8 @@ ui/popup.html|css|js   弹窗：总开关、站点开关、17 个模块开关、
 icons/                 16/32/48/128 图标
 tests/detector.html    17 项浏览器自测页
 tests/probe.html       20 项取证页（真机探针用）
-tools/hook-smoke.js    Node 假 DOM 单测（79 项）
-tools/agent-smoke.js   agent 单测（15 项：marker 清理 / status / 通配符）
+tools/hook-smoke.js    Node 假 DOM 单测（82 项）
+tools/agent-smoke.js   agent 单测（17 项：marker 清理 / status / 通配符 / 误删回归）
 tools/popup-smoke.js   弹窗单测（10 项：通配符基础域名 / 精确站点优先级）
 tools/chrome-path.js   解析本机 Chrome 路径（Program Files / LOCALAPPDATA）
 tools/config-sync.js   三处模块表 / 版本号一致性校验

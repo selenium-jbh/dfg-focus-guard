@@ -543,7 +543,9 @@
     ['screenX', 'screenY'].forEach(function (p) {
       overrideGetter(W, p, function (nativeGet) {
         return function () {
-          if (fakeFs()) { return 0; }
+          /* 只要武装就报 0：副屏的窗口偏移在进入全屏之前也不能泄露。
+             真全屏/单屏时该值本来就是 0~10，归零几乎无感。 */
+          if (ARMED) { return 0; }
           return nativeGet.call(this);
         };
       });
@@ -553,8 +555,8 @@
   /* ============================ 5b. 屏幕与多屏 ============================ */
   /* 外接屏 / 副屏偏移是“你在另一块屏幕上看答案”最省事的判定：
      screen.isExtended、availWidth≠width、screenLeft/Top 偏离主屏。
-     武装时把 isExtended 压成 false；假全屏时再把可用区域与窗口偏移对齐主屏，
-     和 fullscreenElement 的自洽保持一致。 */
+     武装时把 isExtended 压成 false、窗口坐标归零（不等全屏）；
+     假全屏时再把可用区域对齐主屏，和 fullscreenElement 的自洽保持一致。 */
   try {
     var SCR = W.screen;
     if (SCR) {
@@ -580,7 +582,7 @@
     }
     ['screenLeft', 'screenTop'].forEach(function (p) {
       overrideGetter(W, p, function (nativeGet) {
-        return function () { return fakeFs() ? 0 : nativeGet.call(this); };
+        return function () { return ARMED ? 0 : nativeGet.call(this); };
       });
     });
   } catch (e) {}

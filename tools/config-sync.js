@@ -93,6 +93,27 @@ const pkg = JSON.parse(read('package.json'));
 if (manifest.version === pkg.version) ok('manifest.version == package.version', manifest.version);
 else no('manifest.version != package.version', manifest.version + ' vs ' + pkg.version);
 
+/* 文档漂移是 1.4.6 之前真实发生过的事（README 还写着 16 位位图 / 15 项 agent / v1.4.4），
+   这里把最容易漂的几处（模块数、位宽、版本示例）钉在 manifest/KEYS 上。 */
+console.log('== 文档一致性 ==');
+const readmeDoc = read('README.md');
+const readmeEnDoc = read('README.en.md');
+const installDoc = read('docs/install-without-flag.md');
+const modM = readmeDoc.match(/(\d+)\s*个模块可单独开关/);
+if (modM && Number(modM[1]) === hookKeys.length) ok('README 模块数 = KEYS.length', hookKeys.length);
+else no('README 模块数与 KEYS.length 不一致', (modM ? modM[1] : '?') + ' vs ' + hookKeys.length);
+const bitsM = readmeDoc.match(/武装位 \+ (\d+) 位模块位图/);
+if (bitsM && Number(bitsM[1]) === hookKeys.length) ok('README 位图位宽 = KEYS.length', hookKeys.length);
+else no('README 位图位宽与 KEYS.length 不一致', (bitsM ? bitsM[1] : '?') + ' vs ' + hookKeys.length);
+const popupVerM = readmeDoc.match(/底部显示 `v([0-9.]+)`/);
+if (popupVerM && popupVerM[1] === manifest.version) ok('README 弹窗版本示例 = manifest.version', manifest.version);
+else no('README 弹窗版本示例过期', (popupVerM ? popupVerM[1] : '?') + ' vs ' + manifest.version);
+const instVerM = installDoc.match(/DFG 焦点守护 ([0-9.]+)\*\*/);
+if (instVerM && instVerM[1] === manifest.version) ok('install 文档版本 = manifest.version', manifest.version);
+else no('install 文档版本过期', (instVerM ? instVerM[1] : '?') + ' vs ' + manifest.version);
+if (readmeEnDoc.indexOf(hookKeys.length + ' individually switchable modules') >= 0 && readmeEnDoc.indexOf(hookKeys.length + '-bit module map') >= 0) ok('README.en 模块数与位宽 = KEYS.length', hookKeys.length);
+else no('README.en 模块数/位宽与 KEYS.length 不一致', hookKeys.length);
+
 console.log('== manifest 关键项 ==');
 if (manifest.manifest_version === 3) ok('manifest_version = 3');
 else no('manifest_version 不是 3');

@@ -68,7 +68,7 @@ only while the page is natively hidden and automatically falls back to native ti
 
 ```bash
 npm run check          # syntax + module-table/version consistency
-npm test               # 79 hook + 15 agent + 10 popup assertions
+npm test               # 82 hook + 17 agent + 10 popup assertions
 npm run verify         # real Chrome probe (hook + agent), prints what the page can see
 npm run verify:native  # same probe with no injection, as a native baseline
 npm run serve          # http://127.0.0.1:8123/tests/detector.html (17 checks)
@@ -90,10 +90,15 @@ npm run serve          # http://127.0.0.1:8123/tests/detector.html (17 checks)
 - Wildcard sites use a small SLD heuristic. `educoder.net` is fine, but `foo.github.io` is guessed as
   `*.github.io`; since 1.4.4 the popup has an editable base-domain field, so enter `foo.github.io`
   instead. An exact site entry set to `false` always wins over a wildcard.
-- Multi-screen spoofing is partial: `screen.isExtended` is false while armed, but
-  `availWidth/Height/Left/Top` and `screenLeft/Top` are only changed after a faked fullscreen request;
+- Multi-screen spoofing is partial: while armed `screen.isExtended` is false and
+  `screenX/screenY/screenLeft/screenTop` are forced to 0 from the start (since 1.4.7, no longer waiting
+  for the faked fullscreen request); `availWidth/Height/Left/Top` are only aligned after that request;
   `screen.width` is the current monitor, not necessarily the primary one; Firefox may lack
   `isExtended`/`availLeft`.
+- Keyboard coverage is an allow-list: `hotkeys` only swallows real document-capture events for
+  F5/F11/F12, Ctrl+R/W, Ctrl+Shift+I/J/C/K and Alt+Left/Right. Ctrl+C/V/X/A and everything else still
+  reach the page, so a platform that records copy/paste events itself is out of reach.
+- `document.activeElement` polling is not covered — only visibility/focus/fullscreen readings are forged.
 - `fsEvent=false` means pages that rely on `fullscreenchange` to set their `isFullscreen` state will
   stay "not fullscreen" even though `fullscreenElement` is non-null.
 - Cross-realm `toString` of a Proxy-wrapped native function returns `function () { [native code] }`
